@@ -1,0 +1,22 @@
+{
+  "name": "super-agent",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^4.0.141",
+    "ai": "^7.1.15",
+    "dotenv": "^18.0.10"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "prettier": "^3.4.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}
