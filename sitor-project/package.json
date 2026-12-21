@@ -6,14 +6,16 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "preview": "http-server app -p 8080 -c-1 --cors -s"
   },
  "dependencies": {
     "ai": "5.0.98",
     "@ai-sdk/openai": "2.0.44",
     "zod": "3.25.76",
     "dotenv": "16.5.0",
-    "fast-glob": "3.3.3"
+    "fast-glob": "3.3.3",
+    "http-server": "14.1.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
