@@ -13,10 +13,6 @@ const openai = createOpenAI({
 
 const model = process.env.OPENAI_API_KEY ? openai.responses('gpt-5.3-codex') : createMockModel();
 
-const tools = {
-  get_weather: weatherTool,
-  calculate: calculatorTool,
-};
 
 const rl = createInterface({
   input: process.stdin,

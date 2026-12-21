@@ -8,10 +8,12 @@
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
-  "dependencies": {
+ "dependencies": {
     "ai": "5.0.98",
     "@ai-sdk/openai": "2.0.44",
-    "dotenv": "^18.0.10"
+    "zod": "3.25.76",
+    "dotenv": "16.5.0",
+    "fast-glob": "3.3.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
