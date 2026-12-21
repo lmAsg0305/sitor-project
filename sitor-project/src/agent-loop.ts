@@ -1,17 +1,20 @@
 import { streamText, type ModelMessage } from 'ai';
 import { detect, recordCall, recordResult, resetHistory } from './loop-detection.js';
 import { isRetryable, calculateDelay, sleep } from './retry.js';
+import { ToolRegistry } from './tool-registry.js';
 
 const MAX_STEPS = 15;
 const MAX_RETRIES = 3;
+const TOKEN_BUDGET = 50000;
 
-export interface BudgetState {
-  used: number;
-  limit: number;
-}
-
-export async function agentLoop(model: any, tools: any, messages: ModelMessage[], system: string, budget: BudgetState): Promise<void> {
+export async function agentLoop(
+  model: any,
+  registry: ToolRegistry,
+  messages: ModelMessage[],
+  system: string,
+): Promise<void> {
   let step = 0;
+  let totalTokens = 0;
   resetHistory();
 
   while (step < MAX_STEPS) {
@@ -23,14 +26,14 @@ export async function agentLoop(model: any, tools: any, messages: ModelMessage[]
     let shouldBreak = false;
     let lastToolCall: { name: string; input: unknown } | null = null;
     let stepResponse: Awaited<ReturnType<typeof streamText>['response']>;
-    let stepUsage: Awaited<ReturnType<typeof streamText>['usage']>;
+    let stepUsage: any;
 
     for (let attempt = 1; ; attempt++) {
       try {
         const result = streamText({
           model,
           system,
-          tools,
+          tools: registry.toAISDKFormat(),
           messages,
           maxRetries: 0,
           onError: () => {},
@@ -94,14 +97,16 @@ export async function agentLoop(model: any, tools: any, messages: ModelMessage[]
 
     messages.push(...stepResponse.messages);
 
-    // Token 预算追踪：budget 由调用方持有，跨轮持续累计
-    const inp = stepUsage?.inputTokens ?? 0;
-    const out = stepUsage?.outputTokens ?? 0;
-    budget.used += inp + out;
-    const pct = Math.round(budget.used / budget.limit * 100);
-    console.log(`  [Token] ${budget.used}/${budget.limit} (${pct}%)`);
-    if (budget.used > budget.limit) {
-      console.log('\n[Token 预算耗尽，强制停止]');
+    const inp = stepUsage?.inputTokens?.total ?? stepUsage?.inputTokens ?? 0;
+    const out = stepUsage?.outputTokens?.total ?? stepUsage?.outputTokens ?? 0;
+    totalTokens += inp + out;
+    if (totalTokens > TOKEN_BUDGET * 0.9) {
+      console.log(
+        `  [Token] ${totalTokens}/${TOKEN_BUDGET} (${Math.round((totalTokens / TOKEN_BUDGET) * 100)}%)`,
+      );
+    }
+    if (totalTokens > TOKEN_BUDGET) {
+      console.log('\n[Token 预算耗尽]');
       break;
     }
 

@@ -3,8 +3,9 @@ import { ModelMessage } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createMockModel } from './mock-model';
 import { createInterface } from 'readline';
-import { weatherTool, calculatorTool } from './tools.js';
-import { agentLoop, BudgetState } from './agent-loop.js';
+import { weatherTool, calculatorTool, allTools } from './tools.js';
+import { agentLoop } from './agent-loop.js';
+import { ToolRegistry } from './tool-registry.js';
 
 const openai = createOpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -22,10 +23,19 @@ const rl = createInterface({
   output: process.stdout,
 });
 
-const messages: ModelMessage[] = [];
-// 预算由调用方持有，跨轮持续累计——agentLoop 只负责消费它
-const budget: BudgetState = { used: 0, limit: 15000 };
+const registry = new ToolRegistry();
+registry.register(...allTools);
 
+console.log(`已注册 ${registry.getAll().length} 个工具：`);
+for (const tool of registry.getAll()) {
+  const flags = [
+    tool.isConcurrencySafe ? '可并发' : '串行',
+    tool.isReadOnly ? '只读' : '读写',
+  ].join(', ');
+  console.log(`  - ${tool.name}（${flags}）`);
+}
+
+const messages: ModelMessage[] = [];
 const system = `你是 Super Agent，一个专注于软件开发的 AI 助手。
 你说话简洁直接，喜欢用代码示例来解释问题。
 如果用户的问题不够清晰，你会反问而不是瞎猜。`;
@@ -41,7 +51,7 @@ function ask() {
 
     messages.push({ role: 'user', content: trimmed });
 
-    await agentLoop(model, tools, messages, system, budget);
+    await agentLoop(model, registry, messages, system);
 
     ask();
   });
