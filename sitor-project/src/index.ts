@@ -1,22 +1,20 @@
 import 'dotenv/config';
-import { ModelMessage, stepCountIs, streamText } from 'ai';
+import { ModelMessage } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createMockModel } from './mock-model';
 import { createInterface } from 'readline';
-import { weatherTool, calculatorTool } from './tools.js';  
-import { agentLoop } from './agent-loop.js';
+import { weatherTool, calculatorTool } from './tools.js';
+import { agentLoop, BudgetState } from './agent-loop.js';
 
-
-const qwen = createOpenAI({
-  baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  apiKey: process.env.DASHSCOPE_API_KEY,
+const openai = createOpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
 });
 
-const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen-plus-latest') : createMockModel();
+const model = process.env.OPENAI_API_KEY ? openai.responses('gpt-5.3-codex') : createMockModel();
 
-const tools =  {
-    get_weather: weatherTool,
-    calculate: calculatorTool,
+const tools = {
+  get_weather: weatherTool,
+  calculate: calculatorTool,
 };
 
 const rl = createInterface({
@@ -25,6 +23,8 @@ const rl = createInterface({
 });
 
 const messages: ModelMessage[] = [];
+// 预算由调用方持有，跨轮持续累计——agentLoop 只负责消费它
+const budget: BudgetState = { used: 0, limit: 15000 };
 
 const system = `你是 Super Agent，一个专注于软件开发的 AI 助手。
 你说话简洁直接，喜欢用代码示例来解释问题。
@@ -41,12 +41,11 @@ function ask() {
 
     messages.push({ role: 'user', content: trimmed });
 
-    await agentLoop(model, tools, messages, system);
+    await agentLoop(model, tools, messages, system, budget);
 
     ask();
   });
 }
-
 
 console.log('Super Agent v0.1 (type "exit" to quit)\n');
 ask();

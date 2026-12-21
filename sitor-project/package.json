@@ -9,8 +9,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.141",
-    "ai": "^7.1.15",
+    "ai": "5.0.98",
+    "@ai-sdk/openai": "2.0.44",
     "dotenv": "^18.0.10"
   },
   "devDependencies": {

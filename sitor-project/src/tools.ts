@@ -13,9 +13,9 @@ export const weatherTool = {
   execute: async ({ city }: { city: string }) => {
     // 先用假数据，后面课程会接真实 API
     const mockWeather: Record<string, string> = {
-      '北京': '晴，15-25°C，东南风 2 级',
-      '上海': '多云，18-22°C，西南风 3 级',
-      '深圳': '阵雨，22-28°C，南风 2 级',
+      北京: '晴，15-25°C，东南风 2 级',
+      上海: '多云，18-22°C，西南风 3 级',
+      深圳: '阵雨，22-28°C，南风 2 级',
     };
     return mockWeather[city] || `${city}：暂无数据`;
   },
