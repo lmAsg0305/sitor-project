@@ -3,7 +3,7 @@ import { ModelMessage } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createMockModel } from './mock-model';
 import { createInterface } from 'readline';
-import { allTools } from './tools.js';
+import { allTools, createToolSearchTool } from './tools.js';
 import { agentLoop } from './agent-loop.js';
 import { ToolRegistry } from './tool-registry.js';
 import { MCPClient, MockMCPClient } from './mcp-client.js';
@@ -22,6 +22,7 @@ const rl = createInterface({
 
 const registry = new ToolRegistry();
 registry.register(...allTools);
+registry.register(createToolSearchTool(registry));
 
 async function connectMCP() {
   const githubToken = process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
@@ -59,6 +60,16 @@ async function connectMCP() {
 }
 
 await connectMCP();
+
+const allCount = registry.getAll().length;
+const activeTools = registry.getActiveTools();
+const estimate = registry.countTokenEstimate();
+
+console.log(`\n=== 工具统计 ===`);
+console.log(`  全部工具: ${allCount} 个`);
+console.log(`  活跃工具: ${activeTools.length} 个`);
+console.log(`  延迟工具: ${allCount - activeTools.length} 个`);
+console.log(`  Token 估算: ~${estimate.active} (活跃) + ~${estimate.deferred} (延迟，不占 prompt)`);
 
 console.log(`已注册 ${registry.getAll().length} 个工具：`);
 for (const tool of registry.getAll()) {

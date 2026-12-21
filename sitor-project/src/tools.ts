@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSy
 import { join, resolve, relative, dirname, extname } from 'node:path';
 import { execSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import type { ToolDefinition } from './tool-registry.js';
+import type { ToolDefinition, ToolRegistry } from './tool-registry.js';
 
 // ── 上一篇已有的工具 ─────────────────────────────
 
@@ -21,12 +21,12 @@ export const weatherTool: ToolDefinition = {
   isReadOnly: true,
   execute: async ({ city }: { city: string }) => {
     const data: Record<string, string> = {
-      '北京': '晴，15-25°C，东南风 2 级',
-      '上海': '多云，18-22°C，西南风 3 级',
-      '深圳': '阵雨，22-28°C，南风 2 级',
-      '广州': '多云转晴，20-28°C，东风 3 级',
-      '杭州': '晴，14-24°C，北风 2 级',
-      '成都': '阴，16-22°C，微风',
+      北京: '晴，15-25°C，东南风 2 级',
+      上海: '多云，18-22°C，西南风 3 级',
+      深圳: '阵雨，22-28°C，南风 2 级',
+      广州: '多云转晴，20-28°C，东风 3 级',
+      杭州: '晴，14-24°C，北风 2 级',
+      成都: '阴，16-22°C，微风',
     };
     return data[city] || `${city}：暂无数据`;
   },
@@ -114,14 +114,16 @@ export const listDirectoryTool: ToolDefinition = {
   execute: async ({ path = '.' }: { path?: string }) => {
     const resolved = resolve(path);
     if (!existsSync(resolved)) return `目录不存在: ${path}`;
-    return readdirSync(resolved).map(name => {
-      try {
-        const stat = statSync(join(resolved, name));
-        return `${stat.isDirectory() ? '[DIR]' : '[FILE]'} ${name}`;
-      } catch {
-        return `[?] ${name}`;
-      }
-    }).join('\n');
+    return readdirSync(resolved)
+      .map((name) => {
+        try {
+          const stat = statSync(join(resolved, name));
+          return `${stat.isDirectory() ? '[DIR]' : '[FILE]'} ${name}`;
+        } catch {
+          return `[?] ${name}`;
+        }
+      })
+      .join('\n');
   },
 };
 
@@ -129,7 +131,8 @@ export const listDirectoryTool: ToolDefinition = {
 
 export const editFileTool: ToolDefinition = {
   name: 'edit_file',
-  description: '精确替换文件中的指定内容。用 old_string 定位要替换的文本，用 new_string 替换它。不是全量覆写——只改你指定的部分',
+  description:
+    '精确替换文件中的指定内容。用 old_string 定位要替换的文本，用 new_string 替换它。不是全量覆写——只改你指定的部分',
   parameters: {
     type: 'object',
     properties: {
@@ -142,7 +145,15 @@ export const editFileTool: ToolDefinition = {
   },
   isConcurrencySafe: false,
   isReadOnly: false,
-  execute: async ({ path, old_string, new_string }: { path: string; old_string: string; new_string: string }) => {
+  execute: async ({
+    path,
+    old_string,
+    new_string,
+  }: {
+    path: string;
+    old_string: string;
+    new_string: string;
+  }) => {
     const resolved = resolve(path);
     if (!existsSync(resolved)) return `文件不存在: ${path}`;
 
@@ -189,7 +200,11 @@ export const globTool: ToolDefinition = {
     function walk(dir: string) {
       if (results.length >= 100) return;
       let entries: string[];
-      try { entries = readdirSync(dir); } catch { return; }
+      try {
+        entries = readdirSync(dir);
+      } catch {
+        return;
+      }
 
       for (const name of entries) {
         if (name === 'node_modules' || name === '.git') continue;
@@ -202,7 +217,9 @@ export const globTool: ToolDefinition = {
           } else if (regex.test(rel)) {
             results.push(rel);
           }
-        } catch { /* skip */ }
+        } catch {
+          /* skip */
+        }
       }
     }
 
@@ -240,7 +257,11 @@ export const grepTool: ToolDefinition = {
       if (BIN_EXT.has(ext)) return;
 
       let content: string;
-      try { content = readFileSync(filePath, 'utf-8'); } catch { return; }
+      try {
+        content = readFileSync(filePath, 'utf-8');
+      } catch {
+        return;
+      }
 
       const lines = content.split('\n');
       const rel = relative(baseDir, filePath);
@@ -255,7 +276,11 @@ export const grepTool: ToolDefinition = {
     function walk(dir: string) {
       if (matches.length >= 50) return;
       let entries: string[];
-      try { entries = readdirSync(dir); } catch { return; }
+      try {
+        entries = readdirSync(dir);
+      } catch {
+        return;
+      }
 
       for (const name of entries) {
         if (SKIP.has(name)) continue;
@@ -264,7 +289,9 @@ export const grepTool: ToolDefinition = {
           const stat = statSync(full);
           if (stat.isDirectory()) walk(full);
           else searchFile(full);
-        } catch { /* skip */ }
+        } catch {
+          /* skip */
+        }
       }
     }
 
@@ -339,7 +366,8 @@ generateText() 是非流式版本，最终返回完整结果。`,
 
 export const fetchUrlTool: ToolDefinition = {
   name: 'fetch_url',
-  description: '抓取指定 URL 的网页内容并转换为纯文本（自动剥离 HTML 标签）。让 Agent 阅读外部资料、文档、博客',
+  description:
+    '抓取指定 URL 的网页内容并转换为纯文本（自动剥离 HTML 标签）。让 Agent 阅读外部资料、文档、博客',
   parameters: {
     type: 'object',
     properties: {
@@ -362,12 +390,14 @@ export const fetchUrlTool: ToolDefinition = {
       });
       if (!res.ok) return `请求失败：HTTP ${res.status}`;
       const html = await res.text();
-      return html
-        .replace(/<script[\s\S]*?<\/script>/gi, '')
-        .replace(/<style[\s\S]*?<\/style>/gi, '')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim() || '页面无文本内容';
+      return (
+        html
+          .replace(/<script[\s\S]*?<\/script>/gi, '')
+          .replace(/<style[\s\S]*?<\/style>/gi, '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim() || '页面无文本内容'
+      );
     } catch (err: any) {
       return `抓取失败：${err.message}`;
     }
@@ -415,7 +445,11 @@ export const startPreviewTool: ToolDefinition = {
       const urlPath = (req.url?.split('?')[0] || '/').replace(/\/$/, '/index.html');
       const filePath = join(root, urlPath === '/' ? '/index.html' : urlPath);
       try {
-        if (!filePath.startsWith(root)) { res.writeHead(403); res.end('Forbidden'); return; }
+        if (!filePath.startsWith(root)) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
         const content = readFileSync(filePath);
         res.writeHead(200, {
           'Content-Type': MIME[extname(filePath).toLowerCase()] || 'application/octet-stream',
@@ -440,6 +474,36 @@ export const startPreviewTool: ToolDefinition = {
     });
   },
 };
+
+export function createToolSearchTool(registry: ToolRegistry): ToolDefinition {
+  return {
+    name: 'tool_search',
+    description:
+      '获取延迟工具的完整定义。传入工具名（从系统提示的延迟工具列表中选取），返回该工具的完整参数 Schema',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: '工具名，如 "mcp__github__list_issues"。支持逗号分隔多个工具名',
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    isConcurrencySafe: true,
+    isReadOnly: true,
+    execute: async ({ query }: { query: string }) => {
+      const results = registry.searchTools(query);
+      if (results.length === 0) return `没有找到匹配 "${query}" 的工具`;
+      return results.map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      }));
+    },
+  };
+}
 
 export const allTools: ToolDefinition[] = [
   weatherTool,

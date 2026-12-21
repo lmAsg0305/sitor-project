@@ -15,12 +15,15 @@
     "zod": "3.25.76",
     "dotenv": "16.5.0",
     "fast-glob": "3.3.3",
-    "http-server": "14.1.1"
+    "http-server": "14.1.1",
+    "turndown": "^7.2.4"
   },
   "devDependencies": {
+    "@modelcontextprotocol/server-github": "2025.4.8",
     "@types/node": "^26.6.12",
     "prettier": "^3.4.2",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "@types/turndown": "^5.0.6"
   }
 }
