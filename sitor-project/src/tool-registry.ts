@@ -1,4 +1,5 @@
 import { jsonSchema } from 'ai';
+import { MCPClient, MockMCPClient } from './mcp-client';
 
 export interface ToolDefinition {
   name: string;
@@ -16,9 +17,50 @@ export class ToolRegistry {
   private tools = new Map<string, ToolDefinition>();
 
   // 三个状态变量构成一把读写锁
-  private exclusiveLock = false;          // 当前是否有独占锁持有者
-  private concurrentCount = 0;            // 当前共享锁持有数
-  private waitQueue: Array<() => void> = [];  // 阻塞等待中的 resolve 函数
+  private exclusiveLock = false; // 当前是否有独占锁持有者
+  private concurrentCount = 0; // 当前共享锁持有数
+  private waitQueue: Array<() => void> = []; // 阻塞等待中的 resolve 函数
+
+  private mcpClients: Array<MCPClient | MockMCPClient> = [];
+
+  async registerMCPServer(serverName: string, client: MCPClient | MockMCPClient): Promise<string[]> {
+    await client.connect();
+    this.mcpClients.push(client);
+
+    const tools = await client.listTools();
+    const registered: string[] = [];
+
+    for (const tool of tools) {
+      const prefixedName = `mcp__${serverName}__${tool.name}`;
+      if (this.tools.has(prefixedName)) continue;
+
+      const toolClient = client;
+      const originalName = tool.name;
+
+      this.register({
+        name: prefixedName,
+        description: `[MCP:${serverName}] ${tool.description}`,
+        parameters: tool.inputSchema as Record<string, unknown>,
+        isConcurrencySafe: true, // 是否允许并发
+        isReadOnly: true,
+        maxResultChars: 3000,
+        execute: async (input: any) => {
+          return toolClient.callTool(originalName, input);
+        },
+      });
+
+      registered.push(prefixedName);
+    }
+
+    return registered;
+  }
+
+  async closeAllMCP(): Promise<void> {
+    for (const client of this.mcpClients) {
+      await client.close();
+    }
+    this.mcpClients = [];
+  }
 
   register(...tools: ToolDefinition[]): void {
     for (const tool of tools) {
@@ -37,7 +79,7 @@ export class ToolRegistry {
   // 获取共享锁：只要没人独占就能拿，多个只读工具可以同时持有
   private async acquireConcurrent(): Promise<void> {
     while (this.exclusiveLock) {
-      await new Promise<void>(r => this.waitQueue.push(r));
+      await new Promise<void>((r) => this.waitQueue.push(r));
     }
     this.concurrentCount++;
   }
@@ -50,7 +92,7 @@ export class ToolRegistry {
   // 获取独占锁：必须等所有共享锁释放、且没人持独占
   private async acquireExclusive(): Promise<void> {
     while (this.exclusiveLock || this.concurrentCount > 0) {
-      await new Promise<void>(r => this.waitQueue.push(r));
+      await new Promise<void>((r) => this.waitQueue.push(r));
     }
     this.exclusiveLock = true;
   }
