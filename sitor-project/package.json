@@ -7,7 +7,8 @@
     "start": "tsx src/index.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "preview": "http-server app -p 8080 -c-1 --cors -s"
+    "preview": "http-server app -p 8080 -c-1 --cors -s",
+    "continue": "tsx src/index.ts --continue"
   },
  "dependencies": {
     "ai": "5.0.98",
