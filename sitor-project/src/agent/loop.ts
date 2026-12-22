@@ -1,7 +1,8 @@
 import { streamText, type ModelMessage } from 'ai';
+import { ToolRegistry } from '../tools/registry.js';
 import { detect, recordCall, recordResult, resetHistory } from './loop-detection.js';
 import { isRetryable, calculateDelay, sleep } from './retry.js';
-import { ToolRegistry } from '../tools/registry.js';
+import type { TokenTracker } from '../context/defense.js';
 
 const MAX_STEPS = 15;
 const MAX_RETRIES = 3;
@@ -12,7 +13,8 @@ export async function agentLoop(
   registry: ToolRegistry,
   messages: ModelMessage[],
   system: string,
-): Promise<void> {
+  tracker: TokenTracker,
+) {
   let step = 0;
   let totalTokens = 0;
   resetHistory();
@@ -25,7 +27,7 @@ export async function agentLoop(
     let fullText = '';
     let shouldBreak = false;
     let lastToolCall: { name: string; input: unknown } | null = null;
-    let stepResponse: Awaited<ReturnType<typeof streamText>['response']>;
+    let stepResponse: any;
     let stepUsage: any;
 
     for (let attempt = 1; ; attempt++) {
@@ -36,6 +38,7 @@ export async function agentLoop(
           tools: registry.toAISDKFormat(),
           messages,
           maxRetries: 0,
+          providerOptions: { openai: { parallelToolCalls: true } },
           onError: () => {},
         });
 
@@ -67,21 +70,25 @@ export async function agentLoop(
               break;
             }
 
-            case 'tool-result':
-              console.log(`  [结果: ${JSON.stringify(part.output)}]`);
+            case 'tool-result': {
+              const output = typeof part.output === 'string' ? part.output : JSON.stringify(part.output);
+              const preview = output.length > 120 ? output.slice(0, 120) + '...' : output;
+              console.log(`  [结果: ${part.toolName}] ${preview}`);
               if (lastToolCall) {
                 recordResult(lastToolCall.name, lastToolCall.input, part.output);
               }
               break;
+            }
           }
         }
+
         stepResponse = await result.response;
         stepUsage = await result.usage;
         break;
       } catch (error) {
-        if (!isRetryable(error) || attempt >= MAX_RETRIES) throw error;
+        if (attempt > MAX_RETRIES || !isRetryable(error as Error)) throw error;
         const delay = calculateDelay(attempt);
-        console.log(`  [重试 ${attempt} 次，延迟 ${delay} 毫秒]`);
+        console.log(`  [重试] 第 ${attempt}/${MAX_RETRIES} 次，${delay}ms 后...`);
         await sleep(delay);
         hasToolCall = false;
         fullText = '';
@@ -95,15 +102,17 @@ export async function agentLoop(
       break;
     }
 
-    messages.push(...stepResponse.messages);
-
     const inp = stepUsage?.inputTokens?.total ?? stepUsage?.inputTokens ?? 0;
     const out = stepUsage?.outputTokens?.total ?? stepUsage?.outputTokens ?? 0;
+    if (inp > 0) tracker.updateFromAPI(inp);
+
+    const responseMessages = stepResponse!.messages as ModelMessage[];
+    messages.push(...responseMessages);
+    tracker.addMessages(responseMessages);
+
     totalTokens += inp + out;
     if (totalTokens > TOKEN_BUDGET * 0.9) {
-      console.log(
-        `  [Token] ${totalTokens}/${TOKEN_BUDGET} (${Math.round((totalTokens / TOKEN_BUDGET) * 100)}%)`,
-      );
+      console.log(`  [Token] ${totalTokens}/${TOKEN_BUDGET} (${Math.round(totalTokens / TOKEN_BUDGET * 100)}%)`);
     }
     if (totalTokens > TOKEN_BUDGET) {
       console.log('\n[Token 预算耗尽]');
@@ -119,6 +128,6 @@ export async function agentLoop(
   }
 
   if (step >= MAX_STEPS) {
-    console.log('\n[达到最大步数限制，强制停止]');
+    console.log('\n[达到最大步数]');
   }
 }
