@@ -7,3 +7,5 @@
 {"type":"message","timestamp":"2026-12-22T07:53:01.789Z","message":{"role":"assistant","content":[{"type":"tool-call","toolCallId":"call_a638eb31590f43aaa3d8a8","toolName":"get_weather","input":{"city":"上海"}},{"type":"tool-call","toolCallId":"call_65d08be916e7461596e4f4","toolName":"get_weather","input":{"city":"北京"}}]}}
 {"type":"message","timestamp":"2026-12-22T07:53:01.789Z","message":{"role":"tool","content":[{"type":"tool-result","toolCallId":"call_a638eb31590f43aaa3d8a8","toolName":"get_weather","output":{"type":"text","value":"多云，18-22°C，西南风 3 级"}},{"type":"tool-result","toolCallId":"call_65d08be916e7461596e4f4","toolName":"get_weather","output":{"type":"text","value":"晴，15-25°C，东南风 2 级"}}]}}
 {"type":"message","timestamp":"2026-12-22T07:53:01.790Z","message":{"role":"assistant","content":[{"type":"text","text":"- 上海：多云，18–22°C，西南风 3 级  \n- 北京：晴，15–25°C，东南风 2 级  \n\n北京气温范围更宽、偏暖，且天气更晴朗；上海稍凉，有云，风力略强。"}]}}
+{"type":"message","timestamp":"2026-12-22T12:36:41.009Z","message":{"role":"user","content":"/status"}}
+{"type":"message","timestamp":"2026-12-22T12:36:41.821Z","message":{"role":"assistant","content":[{"type":"text","text":"我已准备好为您服务。请问您需要什么帮助？"}]}}
