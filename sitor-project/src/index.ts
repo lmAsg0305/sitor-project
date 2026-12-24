@@ -20,15 +20,16 @@ import { estimateMessageTokens } from './context/defense.js';
 import { UsageTracker } from './usage/tracker.js';
 import { MemoryStore } from './memory/store.js';
 import { memoryContext, ragContext } from './context/prompt-pipes.js';
-import { chunkDocument } from './rag/chunker.js';
-import { createMockEmbedder, createDashScopeEmbedder, embed } from './rag/embedder.js';
-import { VectorStore } from './rag/store.js';
+import { createMockEmbedder, createDashScopeEmbedder } from './rag/embedder.js';
+import { SqliteVectorStore } from './rag/sqlite-store.js';
 import { createDispatcher, type CommandContext } from './commands/index.js';
 import { debugCommands } from './commands/debug.js';
 import { contextCommands } from './commands/context.js';
 import { memoryCommands } from './commands/memory.js';
 import { ragCommands } from './commands/rag.js';
 import { dreamCommands } from './commands/dream.js';
+import { SkillLoader } from './skills/loader.js';
+import { createSkillCommands } from './commands/skill.js';
 
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -49,8 +50,9 @@ const memoryStore = new MemoryStore('.');
 memoryStore.init();
 registry.register(createMemoryTool(memoryStore));
 
-// ── RAG ────────────────────────────────
-const vectorStore = new VectorStore();
+// ── RAG（SQLite + sqlite-vec 向量 + FTS5 关键词）────────────────
+const embeddingModel = process.env.DASHSCOPE_API_KEY ? 'text-embedding-v3' : 'mock-v1';
+const vectorStore = new SqliteVectorStore('knowledge.db', embeddingModel);
 const embedFn = process.env.DASHSCOPE_API_KEY
   ? createDashScopeEmbedder(process.env.DASHSCOPE_API_KEY)
   : createMockEmbedder();
@@ -62,6 +64,11 @@ async function connectMCP() {
   console.log(`  已注册 ${tools.length} 个 Mock MCP 工具`);
 }
 
+// ── Skills ────────────────────────────────
+const skillLoader = new SkillLoader('.');
+const loadedSkills = skillLoader.load();
+const activeSkills = new Set<string>();
+
 // ── Commands ────────────────────────────────
 const dispatch = createDispatcher([
   ...debugCommands,
@@ -69,6 +76,7 @@ const dispatch = createDispatcher([
   ...memoryCommands,
   ...ragCommands,
   ...dreamCommands,
+  ...createSkillCommands(skillLoader, activeSkills),
 ]);
 
 async function main() {
@@ -85,6 +93,7 @@ async function main() {
     .pipe('deferredTools', deferredTools())
     .pipe('memoryContext', memoryContext(memoryStore))
     .pipe('ragContext', ragContext(vectorStore))
+    .pipe('skillContext', () => skillLoader.buildPromptSection(activeSkills))
     .pipe('sessionContext', sessionContext());
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -131,28 +140,34 @@ async function main() {
     });
   }
 
-  console.log('Super Agent v0.13 — Memory Maintenance (type "exit" to quit)');
+  console.log('Super Agent v0.14 — Skills (type "exit" to quit)');
   console.log('快捷命令：');
-  console.log('  ingest <path>   — 导入文档到知识库');
-  console.log('  /rag            — 查看知识库状态');
-  console.log('  /memory         — 查看记忆（带 ⚠️ 标记）');
+  console.log('  /skill          — 查看可用的 skills');
+  console.log('  /skill load X   — 激活一个 skill');
+  console.log('  /code-review    — 直接激活并执行 code-review skill');
+  console.log('  /memory         — 查看记忆');
   console.log('  /lint           — 扫描记忆库');
-  console.log('  /dream          — 记忆整理（lint → 清理 → 合并 → 报告）');
+  console.log('  /dream          — 记忆整理');
   console.log('  /context        — context 占用矩阵');
   console.log('  status          — 当前状态');
   console.log('');
+
+  if (loadedSkills.length > 0) {
+    console.log(`  发现 ${loadedSkills.length} 个 skill：`);
+    for (const s of loadedSkills) console.log(`    /${s.name} — ${s.description}`);
+    console.log('');
+  }
 
   if (fs.existsSync('docs')) {
     const files = fs.readdirSync('docs').filter(f => f.endsWith('.md'));
     if (files.length > 0) {
       console.log(`  发现 ${files.length} 个文档，自动导入知识库...`);
       for (const f of files) {
-        const path = `docs/${f}`;
-        const text = fs.readFileSync(path, 'utf-8');
-        const chunks = chunkDocument(path, text);
-        const embeddings = await embed(embedFn, chunks.map(c => c.text));
-        vectorStore.addBatch(chunks.map((c, i) => ({ chunk: c, embedding: embeddings[i] })));
-        console.log(`    ${f} → ${chunks.length} 个片段`);
+        const source = `docs/${f}`;
+        const text = fs.readFileSync(source, 'utf-8');
+        // ingest 内部做内容/模型比对：未变化则跳过 embedding，文档缩短时清理旧片段
+        const count = await vectorStore.ingest(source, text, embedFn);
+        console.log(`    ${f} → ${count} 个片段`);
       }
       console.log(`  知识库就绪，共 ${vectorStore.size()} 个片段\n`);
     }
