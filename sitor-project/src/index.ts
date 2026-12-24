@@ -13,7 +13,11 @@ import { MockMCPClient } from './tools/mcp-client.js';
 import { agentLoop } from './agent/loop.js';
 import { SessionStore } from './session/store.js';
 import {
-  PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext,
+  PromptBuilder,
+  coreRules,
+  toolGuide,
+  deferredTools,
+  sessionContext,
   type PromptContext,
 } from './context/prompt-builder.js';
 import { estimateMessageTokens } from './context/defense.js';
@@ -30,15 +34,17 @@ import { ragCommands } from './commands/rag.js';
 import { dreamCommands } from './commands/dream.js';
 import { SkillLoader } from './skills/loader.js';
 import { createSkillCommands } from './commands/skill.js';
+import { PluginManager } from './plugins/manager.js';
+import { PluginDefinition } from './plugins/types.js';
+import { supabasePlugin } from './plugins/supbase-plugin.js';
+import { createPluginCommands } from './commands/plugin.js';
 
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   apiKey: process.env.DASHSCOPE_API_KEY,
 });
 
-const model = process.env.DASHSCOPE_API_KEY
-  ? qwen.chat('qwen4-35b-a3b')
-  : createMockModel();
+const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen4-35b-a3b') : createMockModel();
 
 // ── Registry ────────────────────────────────
 const registry = new ToolRegistry();
@@ -69,6 +75,10 @@ const skillLoader = new SkillLoader('.');
 const loadedSkills = skillLoader.load();
 const activeSkills = new Set<string>();
 
+// ── Plugins ────────────────────────────────
+const pluginManager = new PluginManager(registry);
+const availablePlugins = new Map<string, PluginDefinition>([['supabase', supabasePlugin]]);
+
 // ── Commands ────────────────────────────────
 const dispatch = createDispatcher([
   ...debugCommands,
@@ -77,10 +87,22 @@ const dispatch = createDispatcher([
   ...ragCommands,
   ...dreamCommands,
   ...createSkillCommands(skillLoader, activeSkills),
+  ...createPluginCommands(pluginManager, availablePlugins),
 ]);
 
 async function main() {
   await connectMCP();
+
+  // 启动时自动加载插件
+  console.log('  加载插件...');
+  for (const [name, def] of availablePlugins) {
+    try {
+      const tools = await pluginManager.load(def);
+      console.log(`  ✓ ${name} — ${tools.length} 个工具`);
+    } catch {
+      console.log(`  ✗ ${name} — 加载失败`);
+    }
+  }
 
   const store = new SessionStore('default');
   let messages: ModelMessage[] = [];
@@ -110,16 +132,33 @@ async function main() {
   function ask() {
     rl.question('\nYou: ', async (input) => {
       const trimmed = input.trim();
-      if (!trimmed || trimmed === 'exit') { console.log('Bye!'); rl.close(); return; }
+      if (!trimmed || trimmed === 'exit') {
+        console.log('Bye!');
+        // 卸载所有插件
+        await pluginManager.unloadAll();
+        rl.close();
+        return;
+      }
 
       const ctx: CommandContext = {
-        messages, timestamps, registry, builder, tracker,
-        sessionStore: store, model, makePromptCtx, ask,
-        memoryStore, vectorStore,
+        messages,
+        timestamps,
+        registry,
+        builder,
+        tracker,
+        sessionStore: store,
+        model,
+        makePromptCtx,
+        ask,
+        memoryStore,
+        vectorStore,
       };
       const handled = dispatch(trimmed, ctx);
       if (handled === 'async') return;
-      if (handled) { ask(); return; }
+      if (handled) {
+        ask();
+        return;
+      }
 
       const userMsg: ModelMessage = { role: 'user', content: trimmed };
       messages.push(userMsg);
@@ -140,17 +179,25 @@ async function main() {
     });
   }
 
-  console.log('Super Agent v0.14 — Skills (type "exit" to quit)');
+  console.log('Super Agent v0.15 — Plugins (type "exit" to quit)');
   console.log('快捷命令：');
-  console.log('  /skill          — 查看可用的 skills');
-  console.log('  /skill load X   — 激活一个 skill');
-  console.log('  /code-review    — 直接激活并执行 code-review skill');
-  console.log('  /memory         — 查看记忆');
-  console.log('  /lint           — 扫描记忆库');
-  console.log('  /dream          — 记忆整理');
-  console.log('  /context        — context 占用矩阵');
-  console.log('  status          — 当前状态');
+  console.log('  /plugin          — 查看插件状态');
+  console.log('  /plugin load X   — 加载插件');
+  console.log('  /plugin unload X — 卸载插件');
+  console.log('  /skill           — 查看 skills');
+  console.log('  /memory          — 查看记忆');
+  console.log('  /context         — context 占用矩阵');
+  console.log('  status           — 当前状态');
   console.log('');
+
+  const pluginList = pluginManager.list();
+  if (pluginList.length > 0) {
+    console.log(`  已加载 ${pluginList.length} 个插件：`);
+    for (const p of pluginList) {
+      console.log(`    ${p.name} — ${p.tools.join(', ')}`);
+    }
+    console.log('');
+  }
 
   if (loadedSkills.length > 0) {
     console.log(`  发现 ${loadedSkills.length} 个 skill：`);
@@ -159,7 +206,7 @@ async function main() {
   }
 
   if (fs.existsSync('docs')) {
-    const files = fs.readdirSync('docs').filter(f => f.endsWith('.md'));
+    const files = fs.readdirSync('docs').filter((f) => f.endsWith('.md'));
     if (files.length > 0) {
       console.log(`  发现 ${files.length} 个文档，自动导入知识库...`);
       for (const f of files) {
