@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import type { ToolDefinition } from './registry.js';
-import type { EmbeddingFn } from '../rag/embedder.js';
+import { chunkDocument } from '../rag/chunker.js';
+import { embed, type EmbeddingFn } from '../rag/embedder.js';
+// import { VectorStore } from '../rag/store.js';
+// import { hybridSearch } from '../rag/search.js';
 import { SqliteVectorStore } from '../rag/sqlite-store.js';
 
 export function createRagTools(vectorStore: SqliteVectorStore, embedFn: EmbeddingFn): ToolDefinition[] {
@@ -18,8 +21,10 @@ export function createRagTools(vectorStore: SqliteVectorStore, embedFn: Embeddin
     execute: async ({ path }: { path: string }) => {
       try {
         const text = fs.readFileSync(path, 'utf-8');
-        const count = await vectorStore.ingest(path, text, embedFn);
-        return `已导入 ${count} 个文档片段（来源: ${path}）。知识库共 ${vectorStore.size()} 个片段。`;
+        const chunks = chunkDocument(path, text);
+        const embeddings = await embed(embedFn, chunks.map(c => c.text));
+        vectorStore.addBatch(chunks.map((c, i) => ({ chunk: c, embedding: embeddings[i] })));
+        return `已导入 ${chunks.length} 个文档片段（来源: ${path}）。知识库共 ${vectorStore.size()} 个片段。`;
       } catch (e: any) {
         return `导入失败: ${e.message}`;
       }

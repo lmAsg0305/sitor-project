@@ -1,4 +1,5 @@
 ---
+lastReadAt: 1798101057366
 name: 项目数据库事故警示
 description: 该项目数据库上周发生过事故，修改表结构需格外谨慎
 type: project

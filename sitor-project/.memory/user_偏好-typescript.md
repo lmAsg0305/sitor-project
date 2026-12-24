@@ -1,4 +1,5 @@
 ---
+lastReadAt: 1798101057056
 name: 偏好 TypeScript
 description: 用户偏好使用 TypeScript 编写代码
 type: user

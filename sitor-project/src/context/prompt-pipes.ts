@@ -6,7 +6,7 @@ export function memoryContext(memoryStore: MemoryStore): (ctx: PromptContext) =>
   return () => memoryStore.buildPromptSection();
 }
 
-export function ragContext(vectorStore: Pick<VectorStore, 'size' | 'sources'>): (ctx: PromptContext) => string | null {
+export function ragContext(vectorStore: VectorStore): (ctx: PromptContext) => string | null {
   return () => {
     const size = vectorStore.size();
     if (size === 0) return null;
