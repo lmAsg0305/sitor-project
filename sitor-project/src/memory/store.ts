@@ -66,7 +66,7 @@ export class MemoryStore {
     const indexContent = fs.readFileSync(this.indexPath, 'utf-8');
     const lines = indexContent.split('\n');
 
-    const existingIdx = lines.findIndex(l => l.includes(`(${filename})`));
+    const existingIdx = lines.findIndex((l) => l.includes(`(${filename})`));
     const newLine = `- [${name}](${filename}) — ${description}`;
 
     if (existingIdx >= 0) {
@@ -74,7 +74,7 @@ export class MemoryStore {
     } else {
       if (lines.length >= MAX_INDEX_LINES) {
         console.log(`[memory] 索引已达 ${MAX_INDEX_LINES} 行上限，移除最早的条目`);
-        const firstEntry = lines.findIndex(l => l.startsWith('- '));
+        const firstEntry = lines.findIndex((l) => l.startsWith('- '));
         if (firstEntry >= 0) lines.splice(firstEntry, 1);
       }
       lines.push(newLine);
@@ -86,8 +86,7 @@ export class MemoryStore {
   list(): MemoryEntry[] {
     this.init();
     const entries: MemoryEntry[] = [];
-    const files = fs.readdirSync(this.memoryDir)
-      .filter(f => f.endsWith('.md') && f !== INDEX_FILE);
+    const files = fs.readdirSync(this.memoryDir).filter((f) => f.endsWith('.md') && f !== INDEX_FILE);
 
     for (const file of files) {
       const filePath = path.join(this.memoryDir, file);
@@ -103,9 +102,9 @@ export class MemoryStore {
   search(query: string): MemoryEntry[] {
     const all = this.list();
     const keywords = query.toLowerCase().split(/\s+/);
-    return all.filter(entry => {
+    return all.filter((entry) => {
       const text = `${entry.name} ${entry.description} ${entry.content}`.toLowerCase();
-      return keywords.some(kw => text.includes(kw));
+      return keywords.some((kw) => text.includes(kw));
     });
   }
 
@@ -128,7 +127,7 @@ export class MemoryStore {
     fs.unlinkSync(filePath);
 
     const indexContent = fs.readFileSync(this.indexPath, 'utf-8');
-    const lines = indexContent.split('\n').filter(l => !l.includes(`(${filename})`));
+    const lines = indexContent.split('\n').filter((l) => !l.includes(`(${filename})`));
     fs.writeFileSync(this.indexPath, lines.join('\n'), 'utf-8');
     return true;
   }
@@ -148,8 +147,10 @@ export class MemoryStore {
       '记忆索引：',
       index,
       '',
-      '使用 memory 工具的 read 操作来读取具体记忆内容。',
-      '记忆是线索，不是事实——使用前先验证其准确性。',
+      '记忆使用原则：',
+      '- 记忆是线索，不是事实——使用前先用工具验证（read_file、grep 确认）',
+      '- 不存代码能推导的、git 能查的、文档已经写了的',
+      '- 只存对话中出现的、其他地方推导不出来的信息',
     ];
     return lines.join('\n');
   }

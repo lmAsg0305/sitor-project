@@ -10,21 +10,24 @@
     "preview": "http-server app -p 8080 -c-1 --cors -s",
     "continue": "tsx src/index.ts --continue"
   },
- "dependencies": {
-    "ai": "5.0.98",
+  "dependencies": {
     "@ai-sdk/openai": "2.0.44",
-    "zod": "3.25.76",
+    "ai": "5.0.98",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "16.5.0",
     "fast-glob": "3.3.3",
     "http-server": "14.1.1",
-    "turndown": "^7.2.4"
+    "sqlite-vec": "^0.1.9",
+    "turndown": "^7.2.4",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@modelcontextprotocol/server-github": "2025.4.8",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
+    "@types/turndown": "^5.0.6",
     "prettier": "^3.4.2",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2",
-    "@types/turndown": "^5.0.6"
+    "typescript": "^7.1.2"
   }
 }

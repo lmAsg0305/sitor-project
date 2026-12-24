@@ -20,14 +20,13 @@ import { estimateMessageTokens } from './context/defense.ts';
 import { UsageTracker } from './usage/tracker.ts';
 import { MemoryStore } from './memory/store.ts';
 import { memoryContext, ragContext } from './context/prompt-pipes.js';
-import { chunkDocument } from './rag/chunker.ts';
-import { createMockEmbedder, createDashScopeEmbedder, embed } from './rag/embedder.ts';
-import { VectorStore } from './rag/store.js';
+import { createMockEmbedder, createDashScopeEmbedder } from './rag/embedder.ts';
 import { createDispatcher, type CommandContext } from './commands/index.js';
 import { debugCommands } from './commands/debug.js';
 import { contextCommands } from './commands/context.js';
 import { memoryCommands } from './commands/memory.ts';
-import { ragCommands } from './commands/rag.ts';
+import { ragCommands } from './commands/rag.js';
+import { SqliteVectorStore } from './rag/sqlite-store.js';
 
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -49,7 +48,7 @@ memoryStore.init();
 registry.register(createMemoryTool(memoryStore));
 
 // ── RAG ──��─────────────────────────────
-const vectorStore = new VectorStore();
+const vectorStore = new SqliteVectorStore('knowledge.db', process.env.DASHSCOPE_API_KEY ? 'text-embedding-v3' : 'mock-v1');
 const embedFn = process.env.DASHSCOPE_API_KEY
   ? createDashScopeEmbedder(process.env.DASHSCOPE_API_KEY)
   : createMockEmbedder();
@@ -85,7 +84,7 @@ async function main() {
     .pipe('ragContext', ragContext(vectorStore))
     .pipe('sessionContext', sessionContext());
 
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let rl: ReturnType<typeof createInterface>;
 
   function makePromptCtx(): PromptContext {
     return {
@@ -131,7 +130,7 @@ async function main() {
 
   console.log('Super Agent v0.12 — RAG (type "exit" to quit)');
   console.log('快捷命令：');
-  console.log('  ingest <path>   — 导入文档到知识��');
+  console.log('  ingest <path>   — 导入文档到知识库');
   console.log('  /rag            — 查看知识库状态');
   console.log('  /memory         — 查看记忆');
   console.log('  /context        — context 占用矩阵');
@@ -145,16 +144,16 @@ async function main() {
       for (const f of files) {
         const path = `docs/${f}`;
         const text = fs.readFileSync(path, 'utf-8');
-        const chunks = chunkDocument(path, text);
-        const embeddings = await embed(embedFn, chunks.map(c => c.text));
-        vectorStore.addBatch(chunks.map((c, i) => ({ chunk: c, embedding: embeddings[i] })));
-        console.log(`    ${f} → ${chunks.length} 个片段`);
+        const count = await vectorStore.ingest(path, text, embedFn);
+        console.log(`    ${f} → ${count} 个片段`);
       }
       console.log(`  知识库就绪，共 ${vectorStore.size()} 个片段\n`);
     }
   }
 
+  rl = createInterface({ input: process.stdin, output: process.stdout });
+  rl.once('close', () => vectorStore.close());
   ask();
 }
 
-main().catch(console.error);
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -14,3 +14,5 @@
 {"ts":1798097705104,"model":"qwen4-35b-a3b","cost":0.0008962,"inputTokens":342,"outputTokens":75,"cacheReadTokens":1792,"cacheWriteTokens":0}
 {"ts":1798097705736,"model":"qwen4-35b-a3b","cost":0.0006848,"inputTokens":330,"outputTokens":30,"cacheReadTokens":2048,"cacheWriteTokens":0}
 {"ts":1798097708432,"model":"qwen4-35b-a3b","cost":0.0020544,"inputTokens":779,"outputTokens":209,"cacheReadTokens":2304,"cacheWriteTokens":0}
+{"ts":1798098545511,"model":"qwen4-35b-a3b","cost":0.001539,"inputTokens":801,"outputTokens":122,"cacheReadTokens":1280,"cacheWriteTokens":0}
+{"ts":1798098548133,"model":"qwen4-35b-a3b","cost":0.0023908,"inputTokens":1096,"outputTokens":218,"cacheReadTokens":2048,"cacheWriteTokens":0}
