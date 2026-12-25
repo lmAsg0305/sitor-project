@@ -81,3 +81,5 @@
 {"type":"message","timestamp":"2026-12-24T09:39:13.912Z","message":{"role":"assistant","content":[{"type":"text","text":"当前数据库中有 4 张表：\n\n| 表名 | 说明（推测） |\n|------|------|\n| `users` | 用户表 |\n| `posts` | 文章/帖子表 |\n| `comments` | 评论表 |\n| `sessions` | 会话表 |\n\n⚠️ 注意：当前处于 **Mock 模式**（未配置 `SUPABASE_URL` 和 `SUPABASE_KEY`），连接真实数据库后表结构可能不同。需要查看某张表的具体数据吗？"}]}}
 {"type":"message","timestamp":"2026-12-24T09:48:43.035Z","message":{"role":"user","content":"/plugin"}}
 {"type":"message","timestamp":"2026-12-24T09:48:45.002Z","message":{"role":"assistant","content":[{"type":"text","text":"`/plugin` 不是可用命令。当前可用的只有：\n\n- `/skill load code-review` — 对未提交改动、某个 commit、文件或 MR 差异做结构化代码审查\n\n其他能力直接说需求即可，比如：查数据库表数据、查天气、读写文件、搜索知识库、操作 GitHub 等。"}]}}
+{"type":"message","timestamp":"2026-12-24T13:07:06.580Z","message":{"role":"user","content":"今天是平安夜，有圣诞老人吗"}}
+{"type":"message","timestamp":"2026-12-24T13:07:08.510Z","message":{"role":"assistant","content":[{"type":"text","text":"有的呀！据说圣诞老人此刻正驾着雪橇从北极出发，全世界派送礼物呢 🎅🦌\n\n不过更准确地说，圣诞老人活在每个人的心里——那些给小朋友准备礼物的爸爸妈妈，其实就是\"圣诞老人\"本人 😄\n\n平安夜快乐！要不要我帮你做点什么？比如查一下你所在城市的天气，看看今晚有没有雪？❄️"}]}}

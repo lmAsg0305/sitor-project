@@ -36,8 +36,10 @@ import { SkillLoader } from './skills/loader.js';
 import { createSkillCommands } from './commands/skill.js';
 import { PluginManager } from './plugins/manager.js';
 import { PluginDefinition } from './plugins/types.js';
-import { supabasePlugin } from './plugins/supbase-plugin.js';
+import { supabasePlugin } from './plugins/supabase-plugin.js';
 import { createPluginCommands } from './commands/plugin.js';
+import { ChannelGateway } from './channels/gateway.js';
+import { FeishuChannel } from './channels/feishu.js';
 
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -79,6 +81,31 @@ const activeSkills = new Set<string>();
 const pluginManager = new PluginManager(registry);
 const availablePlugins = new Map<string, PluginDefinition>([['supabase', supabasePlugin]]);
 
+// ── Prompt Builder ────────────────────────────────
+const builder = new PromptBuilder()
+  .pipe('coreRules', coreRules())
+  .pipe('toolGuide', toolGuide())
+  .pipe('deferredTools', deferredTools())
+  .pipe('memoryContext', memoryContext(memoryStore))
+  .pipe('ragContext', ragContext(vectorStore))
+  .pipe('skillContext', () => skillLoader.buildPromptSection(activeSkills))
+  .pipe('sessionContext', sessionContext());
+
+// ── Channel Gateway ────────────────────────────────
+const gateway = new ChannelGateway({
+  model,
+  registry,
+  buildSystem: () => builder.build(makePromptCtx()),
+});
+
+const FEISHU_PORT = Number(process.env.FEISHU_PORT || '3000');
+const feishuChannel = new FeishuChannel({
+  appId: process.env.FEISHU_APP_ID || '',
+  appSecret: process.env.FEISHU_APP_SECRET || '',
+  port: FEISHU_PORT,
+});
+gateway.register(feishuChannel);
+
 // ── Commands ────────────────────────────────
 const dispatch = createDispatcher([
   ...debugCommands,
@@ -89,6 +116,15 @@ const dispatch = createDispatcher([
   ...createSkillCommands(skillLoader, activeSkills),
   ...createPluginCommands(pluginManager, availablePlugins),
 ]);
+
+function makePromptCtx(): PromptContext {
+  return {
+    toolCount: registry.getActiveTools().length,
+    deferredToolSummary: registry.getDeferredToolSummary(),
+    sessionMessageCount: 0,
+    sessionId: 'default',
+  };
+}
 
 async function main() {
   await connectMCP();
@@ -104,19 +140,14 @@ async function main() {
     }
   }
 
+   // 启动 Channel
+  console.log('  启动 Channel...');
+  await gateway.startAll();
+
   const store = new SessionStore('default');
   let messages: ModelMessage[] = [];
   const timestamps = new Map<number, number>();
   const tracker = new UsageTracker('.usage/today.jsonl');
-
-  const builder = new PromptBuilder()
-    .pipe('coreRules', coreRules())
-    .pipe('toolGuide', toolGuide())
-    .pipe('deferredTools', deferredTools())
-    .pipe('memoryContext', memoryContext(memoryStore))
-    .pipe('ragContext', ragContext(vectorStore))
-    .pipe('skillContext', () => skillLoader.buildPromptSection(activeSkills))
-    .pipe('sessionContext', sessionContext());
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
@@ -134,6 +165,8 @@ async function main() {
       const trimmed = input.trim();
       if (!trimmed || trimmed === 'exit') {
         console.log('Bye!');
+        // 停止 Channel
+        await gateway.stopAll();
         // 卸载所有插件
         await pluginManager.unloadAll();
         rl.close();
@@ -179,15 +212,16 @@ async function main() {
     });
   }
 
-  console.log('Super Agent v0.15 — Plugins (type "exit" to quit)');
+  console.log('Super Agent v0.16 — Channel (type "exit" to quit)');
   console.log('快捷命令：');
-  console.log('  /plugin          — 查看插件状态');
-  console.log('  /plugin load X   — 加载插件');
-  console.log('  /plugin unload X — 卸载插件');
+  console.log('  /channel         — 查看通道状态');
+  console.log('  /plugin          — 查看插件');
   console.log('  /skill           — 查看 skills');
   console.log('  /memory          — 查看记忆');
   console.log('  /context         — context 占用矩阵');
-  console.log('  status           — 当前状态');
+  console.log('');
+  console.log(`  Dashboard: http://localhost:${FEISHU_PORT}`);
+  console.log('  打开浏览器发送测试消息，或在终端直接对话');
   console.log('');
 
   const pluginList = pluginManager.list();
