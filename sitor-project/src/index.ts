@@ -13,19 +13,16 @@ import { MockMCPClient } from './tools/mcp-client.js';
 import { agentLoop } from './agent/loop.js';
 import { SessionStore } from './session/store.js';
 import {
-  PromptBuilder,
-  coreRules,
-  toolGuide,
-  deferredTools,
-  sessionContext,
+  PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext,
   type PromptContext,
 } from './context/prompt-builder.js';
 import { estimateMessageTokens } from './context/defense.js';
 import { UsageTracker } from './usage/tracker.js';
 import { MemoryStore } from './memory/store.js';
 import { memoryContext, ragContext } from './context/prompt-pipes.js';
-import { createMockEmbedder, createDashScopeEmbedder } from './rag/embedder.js';
-import { SqliteVectorStore } from './rag/sqlite-store.js';
+import { chunkDocument } from './rag/chunker.js';
+import { createMockEmbedder, createDashScopeEmbedder, embed } from './rag/embedder.js';
+import { VectorStore } from './rag/store.js';
 import { createDispatcher, type CommandContext } from './commands/index.js';
 import { debugCommands } from './commands/debug.js';
 import { contextCommands } from './commands/context.js';
@@ -35,11 +32,16 @@ import { dreamCommands } from './commands/dream.js';
 import { SkillLoader } from './skills/loader.js';
 import { createSkillCommands } from './commands/skill.js';
 import { PluginManager } from './plugins/manager.js';
-import { PluginDefinition } from './plugins/types.js';
 import { supabasePlugin } from './plugins/supabase-plugin.js';
 import { createPluginCommands } from './commands/plugin.js';
+import type { PluginDefinition } from './plugins/types.js';
 import { ChannelGateway } from './channels/gateway.js';
 import { FeishuChannel } from './channels/feishu.js';
+import { createChannelCommands } from './commands/channel.js';
+import { HookPipeline } from './security/hooks.js';
+import { classifyBashCommand } from './security/bash-classifier.js';
+import { createSecurityCommands } from './commands/security.js';
+import { SqliteVectorStore } from './rag/sqlite-store.js';
 
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -79,7 +81,35 @@ const activeSkills = new Set<string>();
 
 // ── Plugins ────────────────────────────────
 const pluginManager = new PluginManager(registry);
-const availablePlugins = new Map<string, PluginDefinition>([['supabase', supabasePlugin]]);
+const availablePlugins = new Map<string, PluginDefinition>([
+  ['supabase', supabasePlugin],
+]);
+
+// ── Security: Hook Pipeline ────────────────────────────────
+const hookPipeline = new HookPipeline();
+
+// 示例 Pre Hook: 写文件前记录日志
+hookPipeline.registerPre('audit-log', (toolName, input) => {
+  if (toolName === 'write_file' || toolName === 'edit_file') {
+    const path = (input as any)?.path || 'unknown';
+    console.log(`  [audit] 文件写入操作: ${toolName} → ${path}`);
+  }
+  return { action: 'allow' };
+});
+
+// 示例 Post Hook: 给 bash 输出加时间戳
+hookPipeline.registerPost('bash-timestamp', (toolName, _input, output) => {
+  if (toolName === 'bash') {
+    const timestamp = new Date().toISOString();
+    return {
+      action: 'modify',
+      modifiedOutput: `[${timestamp}]\n${output}`,
+    };
+  }
+  return { action: 'allow' };
+});
+
+registry.setHookPipeline(hookPipeline);
 
 // ── Prompt Builder ────────────────────────────────
 const builder = new PromptBuilder()
@@ -115,6 +145,8 @@ const dispatch = createDispatcher([
   ...dreamCommands,
   ...createSkillCommands(skillLoader, activeSkills),
   ...createPluginCommands(pluginManager, availablePlugins),
+  ...createChannelCommands(gateway),
+  ...createSecurityCommands(registry, hookPipeline),
 ]);
 
 function makePromptCtx(): PromptContext {
@@ -129,7 +161,7 @@ function makePromptCtx(): PromptContext {
 async function main() {
   await connectMCP();
 
-  // 启动时自动加载插件
+  // 加载插件
   console.log('  加载插件...');
   for (const [name, def] of availablePlugins) {
     try {
@@ -140,7 +172,7 @@ async function main() {
     }
   }
 
-   // 启动 Channel
+  // 启动 Channel
   console.log('  启动 Channel...');
   await gateway.startAll();
 
@@ -151,47 +183,25 @@ async function main() {
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
-  function makePromptCtx(): PromptContext {
-    return {
-      toolCount: registry.getActiveTools().length,
-      deferredToolSummary: registry.getDeferredToolSummary(),
-      sessionMessageCount: messages.length,
-      sessionId: 'default',
-    };
-  }
-
   function ask() {
     rl.question('\nYou: ', async (input) => {
       const trimmed = input.trim();
       if (!trimmed || trimmed === 'exit') {
         console.log('Bye!');
-        // 停止 Channel
         await gateway.stopAll();
-        // 卸载所有插件
         await pluginManager.unloadAll();
         rl.close();
         return;
       }
 
       const ctx: CommandContext = {
-        messages,
-        timestamps,
-        registry,
-        builder,
-        tracker,
-        sessionStore: store,
-        model,
-        makePromptCtx,
-        ask,
-        memoryStore,
-        vectorStore,
+        messages, timestamps, registry, builder, tracker,
+        sessionStore: store, model, makePromptCtx, ask,
+        memoryStore, vectorStore,
       };
       const handled = dispatch(trimmed, ctx);
       if (handled === 'async') return;
-      if (handled) {
-        ask();
-        return;
-      }
+      if (handled) { ask(); return; }
 
       const userMsg: ModelMessage = { role: 'user', content: trimmed };
       messages.push(userMsg);
@@ -212,43 +222,38 @@ async function main() {
     });
   }
 
-  console.log('Super Agent v0.16 — Channel (type "exit" to quit)');
+  const role = registry.getRole();
+  const toolCount = registry.getActiveTools().length;
+  const hooks = hookPipeline.list();
+
+  console.log('Super Agent v0.17 — Permissions & Hooks (type "exit" to quit)');
   console.log('快捷命令：');
-  console.log('  /channel         — 查看通道状态');
-  console.log('  /plugin          — 查看插件');
-  console.log('  /skill           — 查看 skills');
-  console.log('  /memory          — 查看记忆');
-  console.log('  /context         — context 占用矩阵');
+  console.log('  /role [角色]      — 查看/切换角色 (owner|collaborator|guest)');
+  console.log('  /hooks            — 查看 Hook 管线');
+  console.log('  /channel          — 查看通道');
+  console.log('  /plugin           — 查看插件');
+  console.log('  /skill            — 查看 skills');
+  console.log('  /memory           — 查看记忆');
   console.log('');
-  console.log(`  Dashboard: http://localhost:${FEISHU_PORT}`);
-  console.log('  打开浏览器发送测试消息，或在终端直接对话');
+  console.log(`  当前角色: ${role}，可用工具: ${toolCount} 个`);
+  console.log(`  Hook: ${hooks.pre.length} 个 pre + ${hooks.post.length} 个 post`);
   console.log('');
-
-  const pluginList = pluginManager.list();
-  if (pluginList.length > 0) {
-    console.log(`  已加载 ${pluginList.length} 个插件：`);
-    for (const p of pluginList) {
-      console.log(`    ${p.name} — ${p.tools.join(', ')}`);
-    }
-    console.log('');
-  }
-
-  if (loadedSkills.length > 0) {
-    console.log(`  发现 ${loadedSkills.length} 个 skill：`);
-    for (const s of loadedSkills) console.log(`    /${s.name} — ${s.description}`);
-    console.log('');
-  }
+  console.log('  试试：');
+  console.log('    /role guest        — 切换到 guest，bash 等工具被禁用');
+  console.log('    测试bash           — 执行 echo，会触发 post hook 加时间戳');
+  console.log('    测试危险命令        — 模型尝试 rm -rf，会被 bash classifier 拦截');
+  console.log('');
 
   if (fs.existsSync('docs')) {
-    const files = fs.readdirSync('docs').filter((f) => f.endsWith('.md'));
+    const files = fs.readdirSync('docs').filter(f => f.endsWith('.md'));
     if (files.length > 0) {
       console.log(`  发现 ${files.length} 个文档，自动导入知识库...`);
       for (const f of files) {
-        const source = `docs/${f}`;
-        const text = fs.readFileSync(source, 'utf-8');
-        // ingest 内部做内容/模型比对：未变化则跳过 embedding，文档缩短时清理旧片段
-        const count = await vectorStore.ingest(source, text, embedFn);
-        console.log(`    ${f} → ${count} 个片段`);
+        const path = `docs/${f}`;
+        const text = fs.readFileSync(path, 'utf-8');
+        const chunks = chunkDocument(path, text);
+        const embeddings = await embed(embedFn, chunks.map(c => c.text));
+        vectorStore.addBatch(chunks.map((c, i) => ({ chunk: c, embedding: embeddings[i] })));
       }
       console.log(`  知识库就绪，共 ${vectorStore.size()} 个片段\n`);
     }

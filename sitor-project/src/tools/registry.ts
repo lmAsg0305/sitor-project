@@ -1,5 +1,9 @@
 import { jsonSchema } from 'ai';
 import type { MCPClient, MockMCPClient } from './mcp-client.js';
+import type { HookPipeline } from '../security/hooks.js';
+import type { Role } from '../security/roles.js';
+import { canUseTool } from '../security/roles.js';
+import { classifyBashCommand } from '../security/bash-classifier.js';
 
 export interface ToolDefinition {
   name: string;
@@ -9,6 +13,7 @@ export interface ToolDefinition {
   isReadOnly?: boolean;
   maxResultChars?: number;
   execute: (input: any) => Promise<unknown>;
+  profile?: string[];
   shouldDefer?: boolean;
   searchHint?: string;
 }
@@ -23,7 +28,10 @@ export class ToolRegistry {
   private concurrentCount = 0;
   private waitQueue: Array<() => void> = [];
 
+  private activeProfile: string = 'full';
   private discoveredTools = new Set<string>();
+  private currentRole: Role = 'owner';
+  private hookPipeline?: HookPipeline;
 
   register(...tools: ToolDefinition[]): void {
     for (const tool of tools) {
@@ -36,7 +44,10 @@ export class ToolRegistry {
     return this.tools.delete(name);
   }
 
-  async registerMCPServer(serverName: string, client: MCPClient | MockMCPClient): Promise<string[]> {
+  async registerMCPServer(
+    serverName: string,
+    client: MCPClient | MockMCPClient,
+  ): Promise<string[]> {
     await client.connect();
     this.mcpClients.push(client);
 
@@ -57,6 +68,7 @@ export class ToolRegistry {
         isConcurrencySafe: true,
         isReadOnly: true,
         maxResultChars: 3000,
+        profile: ['full'],
         shouldDefer: true,
         searchHint: `${serverName} ${tool.name} ${tool.description}`,
         execute: async (input: any) => {
@@ -77,6 +89,30 @@ export class ToolRegistry {
     this.mcpClients = [];
   }
 
+  setProfile(profile: string): void {
+    this.activeProfile = profile;
+  }
+
+  getProfile(): string {
+    return this.activeProfile;
+  }
+
+  setRole(role: Role): void {
+    this.currentRole = role;
+  }
+
+  getRole(): Role {
+    return this.currentRole;
+  }
+
+  setHookPipeline(pipeline: HookPipeline): void {
+    this.hookPipeline = pipeline;
+  }
+
+  markDiscovered(name: string): void {
+    this.discoveredTools.add(name);
+  }
+
   get(name: string): ToolDefinition | undefined {
     return this.tools.get(name);
   }
@@ -86,8 +122,14 @@ export class ToolRegistry {
   }
 
   getActiveTools(): ToolDefinition[] {
-    return this.getAll().filter((tool) => {
+    return this.getAll().filter(tool => {
+      if (tool.profile && !tool.profile.includes(this.activeProfile)) {
+        return false;
+      }
       if (tool.shouldDefer && !this.discoveredTools.has(tool.name)) {
+        return false;
+      }
+      if (!canUseTool(this.currentRole, tool.name)) {
         return false;
       }
       return true;
@@ -95,13 +137,13 @@ export class ToolRegistry {
   }
 
   getDeferredToolSummary(): string {
-    const deferred = this.getAll().filter((tool) => {
+    const deferred = this.getAll().filter(tool => {
       return tool.shouldDefer && !this.discoveredTools.has(tool.name);
     });
 
     if (deferred.length === 0) return '';
 
-    const lines = deferred.map((t) => {
+    const lines = deferred.map(t => {
       const hint = t.searchHint ? ` — ${t.searchHint}` : '';
       return `  - ${t.name}${hint}`;
     });
@@ -115,10 +157,7 @@ export class ToolRegistry {
 
     // 支持逗号分隔的多个工具名，如 "mcp__github__list_issues,mcp__github__search_repositories"
     const names = q.includes(',')
-      ? q
-          .split(',')
-          .map((n) => n.trim())
-          .filter(Boolean)
+      ? q.split(',').map(n => n.trim()).filter(Boolean)
       : [q];
 
     for (const name of names) {
@@ -137,6 +176,8 @@ export class ToolRegistry {
     let deferred = 0;
 
     for (const tool of this.tools.values()) {
+      if (tool.profile && !tool.profile.includes(this.activeProfile)) continue;
+
       const schemaSize = JSON.stringify({
         name: tool.name,
         description: tool.description,
@@ -156,7 +197,7 @@ export class ToolRegistry {
 
   private async acquireConcurrent(): Promise<void> {
     while (this.exclusiveLock) {
-      await new Promise<void>((r) => this.waitQueue.push(r));
+      await new Promise<void>(r => this.waitQueue.push(r));
     }
     this.concurrentCount++;
   }
@@ -168,7 +209,7 @@ export class ToolRegistry {
 
   private async acquireExclusive(): Promise<void> {
     while (this.exclusiveLock || this.concurrentCount > 0) {
-      await new Promise<void>((r) => this.waitQueue.push(r));
+      await new Promise<void>(r => this.waitQueue.push(r));
     }
     this.exclusiveLock = true;
   }
@@ -193,10 +234,35 @@ export class ToolRegistry {
       const isSafe = tool.isConcurrencySafe === true;
       const registry = this;
 
+      const hookPipeline = registry.hookPipeline;
+      const toolName = tool.name;
+
       result[tool.name] = {
         description: tool.description,
         inputSchema: jsonSchema(tool.parameters as any),
         execute: async (input: any) => {
+          // Bash 风险检测
+          if (toolName === 'bash' && input?.command) {
+            const risk = classifyBashCommand(input.command);
+            if (risk.level === 'dangerous') {
+              return `[拒绝执行] 检测到危险操作: ${risk.reason}\n命令: ${input.command}`;
+            }
+            if (risk.level === 'moderate') {
+              console.log(`  [安全] ⚠ ${risk.reason}: ${input.command}`);
+            }
+          }
+
+          // Pre Hook
+          if (hookPipeline) {
+            const preResult = await hookPipeline.runPre(toolName, input);
+            if (preResult.action === 'block') {
+              return `[Hook 拦截] ${preResult.reason || '操作被阻止'}`;
+            }
+            if (preResult.action === 'modify' && preResult.modifiedInput !== undefined) {
+              input = preResult.modifiedInput;
+            }
+          }
+
           if (isSafe) {
             await registry.acquireConcurrent();
           } else {
@@ -205,7 +271,17 @@ export class ToolRegistry {
           try {
             const raw = await executeFn(input);
             const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
-            return truncateResult(text, maxChars);
+            let output = truncateResult(text, maxChars);
+
+            // Post Hook
+            if (hookPipeline) {
+              const postResult = await hookPipeline.runPost(toolName, input, output);
+              if (postResult.modifiedOutput !== undefined) {
+                output = String(postResult.modifiedOutput);
+              }
+            }
+
+            return output;
           } finally {
             if (isSafe) {
               registry.releaseConcurrent();
