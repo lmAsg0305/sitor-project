@@ -1,6 +1,6 @@
 {
-  "name": "super-agent-16-channel",
-  "version": "0.16.0",
+  "name": "super-agent-18-cron",
+  "version": "0.18.0",
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
@@ -12,6 +12,7 @@
     "@larksuiteoapi/node-sdk": "^1.62.1",
     "ai": "5.0.98",
     "better-sqlite3": "13.2.0",
+    "croner": "^10.0.1",
     "dotenv": "16.5.0",
     "sqlite-vec": "0.1.9",
     "turndown": "^7.2.4",
