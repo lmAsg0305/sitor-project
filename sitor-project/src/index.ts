@@ -44,6 +44,10 @@ import { createSecurityCommands } from './commands/security.js';
 import { CronService } from './cron/service.js';
 import { createCronTool } from './tools/cron-tools.js';
 import { createCronCommands } from './commands/cron.js';
+import { SubAgentRegistry } from './agents/registry.js';
+import { createSpawnTool } from './tools/spawn-tools.js';
+import { createAgentCommands } from './commands/agent.js';
+import type { SpawnContext } from './agents/spawn.js';
 import { SqliteVectorStore } from './rag/sqlite-store.js';
 
 const qwen = createOpenAI({
@@ -53,10 +57,12 @@ const qwen = createOpenAI({
 
 const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen4-35b-a3b') : createMockModel();
 
+// ── Registry ────────────────────────────────────────
 const registry = new ToolRegistry();
 registry.register(...allTools);
 registry.register(createToolSearchTool(registry));
 
+// ── Memory ────────────────────────────────────────
 const memoryStore = new MemoryStore('.');
 memoryStore.init();
 registry.register(createMemoryTool(memoryStore));
@@ -75,15 +81,18 @@ async function connectMCP() {
   console.log(`  已注册 ${tools.length} 个 Mock MCP 工具`);
 }
 
+// ── Skills ────────────────────────────────────────
 const skillLoader = new SkillLoader('.');
 const loadedSkills = skillLoader.load();
 const activeSkills = new Set<string>();
 
+// ── Plugins ────────────────────────────────────────
 const pluginManager = new PluginManager(registry);
 const availablePlugins = new Map<string, PluginDefinition>([
   ['supabase', supabasePlugin],
 ]);
 
+// ── Security: Hook Pipeline ────────────────────────────────────────
 const hookPipeline = new HookPipeline();
 
 hookPipeline.registerPre('audit-log', (toolName, input) => {
@@ -97,17 +106,36 @@ hookPipeline.registerPre('audit-log', (toolName, input) => {
 hookPipeline.registerPost('bash-timestamp', (toolName, _input, output) => {
   if (toolName === 'bash') {
     const timestamp = new Date().toISOString();
-    return { action: 'modify', modifiedOutput: `[${timestamp}]\n${output}` };
+    return {
+      action: 'modify',
+      modifiedOutput: `[${timestamp}]\n${output}`,
+    };
   }
   return { action: 'allow' };
 });
 
 registry.setHookPipeline(hookPipeline);
 
-// ── Cron Service ────────────────────────────────
+// ── Cron Service ────────────────────────────────────────
 const cronService = new CronService('.');
 registry.register(createCronTool(cronService));
 
+// ── Sub-Agent ────────────────────────────────────────
+const agentRegistry = new SubAgentRegistry({ maxSpawnDepth: 1, maxConcurrent: 3 });
+
+function getSpawnCtx(): SpawnContext {
+  return {
+    model,
+    registry,
+    agentRegistry,
+    buildSystem: () => builder.build(makePromptCtx()),
+    currentDepth: 0,
+  };
+}
+
+registry.register(createSpawnTool(agentRegistry, getSpawnCtx));
+
+// ── Prompt Builder ────────────────────────────────────────
 const builder = new PromptBuilder()
   .pipe('coreRules', coreRules())
   .pipe('toolGuide', toolGuide())
@@ -117,8 +145,11 @@ const builder = new PromptBuilder()
   .pipe('skillContext', () => skillLoader.buildPromptSection(activeSkills))
   .pipe('sessionContext', sessionContext());
 
+// ── Channel Gateway ────────────────────────────────────────
 const gateway = new ChannelGateway({
-  model, registry, buildSystem: () => builder.build(makePromptCtx()),
+  model,
+  registry,
+  buildSystem: () => builder.build(makePromptCtx()),
 });
 
 const FEISHU_PORT = Number(process.env.FEISHU_PORT || '3000');
@@ -129,35 +160,49 @@ const feishuChannel = new FeishuChannel({
 });
 gateway.register(feishuChannel);
 
+// ── Commands ────────────────────────────────────────
 const dispatch = createDispatcher([
-  ...debugCommands, ...contextCommands, ...memoryCommands,
-  ...ragCommands, ...dreamCommands,
+  ...debugCommands,
+  ...contextCommands,
+  ...memoryCommands,
+  ...ragCommands,
+  ...dreamCommands,
   ...createSkillCommands(skillLoader, activeSkills),
   ...createPluginCommands(pluginManager, availablePlugins),
   ...createChannelCommands(gateway),
   ...createSecurityCommands(registry, hookPipeline),
   ...createCronCommands(cronService),
+  ...createAgentCommands(agentRegistry),
 ]);
 
 function makePromptCtx(): PromptContext {
   return {
     toolCount: registry.getActiveTools().length,
     deferredToolSummary: registry.getDeferredToolSummary(),
-    sessionMessageCount: 0, sessionId: 'default',
+    sessionMessageCount: 0,
+    sessionId: 'default',
   };
 }
 
 async function main() {
   await connectMCP();
+
+  // 加载插件
   console.log('  加载插件...');
   for (const [name, def] of availablePlugins) {
-    try { const tools = await pluginManager.load(def); console.log(`  ✓ ${name} — ${tools.length} 个工具`); }
-    catch { console.log(`  ✗ ${name} — 加载失败`); }
+    try {
+      const tools = await pluginManager.load(def);
+      console.log(`  ✓ ${name} — ${tools.length} 个工具`);
+    } catch {
+      console.log(`  ✗ ${name} — 加载失败`);
+    }
   }
 
+  // 启动 Channel
   console.log('  启动 Channel...');
   await gateway.startAll();
 
+  // 启动 Cron
   cronService.load();
   cronService.setExecutor({
     runAgentPrompt: async (prompt, timeout) => {
@@ -175,7 +220,9 @@ async function main() {
       }
       return String(lastMsg.content);
     },
-    notify: (message) => { console.log(`\n${message}`); },
+    notify: (message) => {
+      console.log(`\n${message}`);
+    },
   });
   cronService.start();
   const cronJobs = cronService.list();
@@ -198,7 +245,12 @@ async function main() {
         rl.close();
         return;
       }
-      const ctx: CommandContext = { messages, timestamps, registry, builder, tracker, sessionStore: store, model, makePromptCtx, ask, memoryStore, vectorStore };
+
+      const ctx: CommandContext = {
+        messages, timestamps, registry, builder, tracker,
+        sessionStore: store, model, makePromptCtx, ask,
+        memoryStore, vectorStore,
+      };
       const handled = dispatch(trimmed, ctx);
       if (handled === 'async') return;
       if (handled) { ask(); return; }
@@ -216,6 +268,7 @@ async function main() {
       const now = Date.now();
       for (let i = beforeLen; i < messages.length; i++) timestamps.set(i, now);
       store.appendAll(newMessages);
+
       console.log(`  [Token] ~${estimateMessageTokens(messages)} tokens`);
       ask();
     });
@@ -225,21 +278,20 @@ async function main() {
   const toolCount = registry.getActiveTools().length;
   const hooks = hookPipeline.list();
 
-  console.log('Super Agent v0.18 — Cron 定时任务 (type "exit" to quit)');
+  console.log('Super Agent v0.19 — Sub-Agent (type "exit" to quit)');
   console.log('快捷命令：');
+  console.log('  /agents           — 查看子 Agent 记录');
   console.log('  /cron             — 查看定时任务');
   console.log('  /cron logs        — 查看执行记录');
   console.log('  /role [角色]      — 查看/切换角色');
   console.log('  /hooks            — 查看 Hook 管线');
   console.log('');
   console.log(`  当前角色: ${role}，可用工具: ${toolCount} 个`);
-  console.log(`  Hook: ${hooks.pre.length} 个 pre + ${hooks.post.length} 个 post`);
-  console.log(`  Cron: ${cronJobs.length} 个定时任务`);
+  console.log(`  Sub-Agent: 最大深度 ${agentRegistry.getConfig().maxSpawnDepth}，最大并发 ${agentRegistry.getConfig().maxConcurrent}`);
   console.log('');
   console.log('  试试：');
-  console.log('    让 Agent 创建一个每 30 秒执行的定时任务');
-  console.log('    /cron         — 查看当前任务列表');
-  console.log('    /cron logs    — 查看执行记录');
+  console.log('    帮我对比 Hono、Fastify 和 Express 的性能和生态');
+  console.log('    /agents       — 查看子 Agent 执行记录');
   console.log('');
 
   if (fs.existsSync('docs')) {
