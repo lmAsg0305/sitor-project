@@ -1,314 +1,322 @@
-import 'dotenv/config';
-import fs from 'node:fs';
-import { type ModelMessage } from 'ai';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createMockModel } from './mock-model.js';
-import { createInterface } from 'node:readline';
-import { ToolRegistry } from './tools/registry.js';
-import { allTools } from './tools/index.js';
-import { createToolSearchTool } from './tools/tool-search.js';
-import { createMemoryTool } from './tools/memory-tools.js';
-import { createRagTools } from './tools/rag-tools.js';
-import { MockMCPClient } from './tools/mcp-client.js';
-import { agentLoop } from './agent/loop.js';
-import { SessionStore } from './session/store.js';
-import {
-  PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext,
-  type PromptContext,
-} from './context/prompt-builder.js';
-import { estimateMessageTokens } from './context/defense.js';
-import { UsageTracker } from './usage/tracker.js';
-import { MemoryStore } from './memory/store.js';
-import { memoryContext, ragContext } from './context/prompt-pipes.js';
-import { chunkDocument } from './rag/chunker.js';
-import { createMockEmbedder, createDashScopeEmbedder, embed } from './rag/embedder.js';
-import { VectorStore } from './rag/store.js';
-import { createDispatcher, type CommandContext } from './commands/index.js';
-import { debugCommands } from './commands/debug.js';
-import { contextCommands } from './commands/context.js';
-import { memoryCommands } from './commands/memory.js';
-import { ragCommands } from './commands/rag.js';
-import { dreamCommands } from './commands/dream.js';
-import { SkillLoader } from './skills/loader.js';
-import { createSkillCommands } from './commands/skill.js';
-import { PluginManager } from './plugins/manager.js';
-import { supabasePlugin } from './plugins/supabase-plugin.js';
-import { createPluginCommands } from './commands/plugin.js';
-import type { PluginDefinition } from './plugins/types.js';
-import { ChannelGateway } from './channels/gateway.js';
-import { FeishuChannel } from './channels/feishu.js';
-import { createChannelCommands } from './commands/channel.js';
-import { HookPipeline } from './security/hooks.js';
-import { classifyBashCommand } from './security/bash-classifier.js';
-import { createSecurityCommands } from './commands/security.js';
-import { CronService } from './cron/service.js';
-import { createCronTool } from './tools/cron-tools.js';
-import { createCronCommands } from './commands/cron.js';
-import { SubAgentRegistry } from './agents/registry.js';
-import { createSpawnTool } from './tools/spawn-tools.js';
-import { createAgentCommands } from './commands/agent.js';
-import type { SpawnContext } from './agents/spawn.js';
-import { SqliteVectorStore } from './rag/sqlite-store.js';
+const command = process.argv[2];
 
-const qwen = createOpenAI({
-  baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  apiKey: process.env.DASHSCOPE_API_KEY,
-});
-
-const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen4-35b-a3b') : createMockModel();
-
-// ── Registry ────────────────────────────────────────
-const registry = new ToolRegistry();
-registry.register(...allTools);
-registry.register(createToolSearchTool(registry));
-
-// ── Memory ────────────────────────────────────────
-const memoryStore = new MemoryStore('.');
-memoryStore.init();
-registry.register(createMemoryTool(memoryStore));
-
-// ── RAG（SQLite + sqlite-vec 向量 + FTS5 关键词）────────────────
-const embeddingModel = process.env.DASHSCOPE_API_KEY ? 'text-embedding-v3' : 'mock-v1';
-const vectorStore = new SqliteVectorStore('knowledge.db', embeddingModel);
-const embedFn = process.env.DASHSCOPE_API_KEY
-  ? createDashScopeEmbedder(process.env.DASHSCOPE_API_KEY)
-  : createMockEmbedder();
-registry.register(...createRagTools(vectorStore, embedFn));
-
-async function connectMCP() {
-  const mockClient = new MockMCPClient();
-  const tools = await registry.registerMCPServer('github', mockClient);
-  console.log(`  已注册 ${tools.length} 个 Mock MCP 工具`);
+if (command === 'init') {
+  import('./config/init.js').then(m => m.runInit());
+} else {
+  import('./main.js').then(m => m.startAgent().catch(console.error));
 }
 
-// ── Skills ────────────────────────────────────────
-const skillLoader = new SkillLoader('.');
-const loadedSkills = skillLoader.load();
-const activeSkills = new Set<string>();
+// import 'dotenv/config';
+// import fs from 'node:fs';
+// import { type ModelMessage } from 'ai';
+// import { createOpenAI } from '@ai-sdk/openai';
+// import { createMockModel } from './mock-model.js';
+// import { createInterface } from 'node:readline';
+// import { ToolRegistry } from './tools/registry.js';
+// import { allTools } from './tools/index.js';
+// import { createToolSearchTool } from './tools/tool-search.js';
+// import { createMemoryTool } from './tools/memory-tools.js';
+// import { createRagTools } from './tools/rag-tools.js';
+// import { MockMCPClient } from './tools/mcp-client.js';
+// import { agentLoop } from './agent/loop.js';
+// import { SessionStore } from './session/store.js';
+// import {
+//   PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext,
+//   type PromptContext,
+// } from './context/prompt-builder.js';
+// import { estimateMessageTokens } from './context/defense.js';
+// import { UsageTracker } from './usage/tracker.js';
+// import { MemoryStore } from './memory/store.js';
+// import { memoryContext, ragContext } from './context/prompt-pipes.js';
+// import { chunkDocument } from './rag/chunker.js';
+// import { createMockEmbedder, createDashScopeEmbedder, embed } from './rag/embedder.js';
+// import { VectorStore } from './rag/store.js';
+// import { createDispatcher, type CommandContext } from './commands/index.js';
+// import { debugCommands } from './commands/debug.js';
+// import { contextCommands } from './commands/context.js';
+// import { memoryCommands } from './commands/memory.js';
+// import { ragCommands } from './commands/rag.js';
+// import { dreamCommands } from './commands/dream.js';
+// import { SkillLoader } from './skills/loader.js';
+// import { createSkillCommands } from './commands/skill.js';
+// import { PluginManager } from './plugins/manager.js';
+// import { supabasePlugin } from './plugins/supabase-plugin.js';
+// import { createPluginCommands } from './commands/plugin.js';
+// import type { PluginDefinition } from './plugins/types.js';
+// import { ChannelGateway } from './channels/gateway.js';
+// import { FeishuChannel } from './channels/feishu.js';
+// import { createChannelCommands } from './commands/channel.js';
+// import { HookPipeline } from './security/hooks.js';
+// import { classifyBashCommand } from './security/bash-classifier.js';
+// import { createSecurityCommands } from './commands/security.js';
+// import { CronService } from './cron/service.js';
+// import { createCronTool } from './tools/cron-tools.js';
+// import { createCronCommands } from './commands/cron.js';
+// import { SubAgentRegistry } from './agents/registry.js';
+// import { createSpawnTool } from './tools/spawn-tools.js';
+// import { createAgentCommands } from './commands/agent.js';
+// import type { SpawnContext } from './agents/spawn.js';
+// import { SqliteVectorStore } from './rag/sqlite-store.js';
 
-// ── Plugins ────────────────────────────────────────
-const pluginManager = new PluginManager(registry);
-const availablePlugins = new Map<string, PluginDefinition>([
-  ['supabase', supabasePlugin],
-]);
+// const qwen = createOpenAI({
+//   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+//   apiKey: process.env.DASHSCOPE_API_KEY,
+// });
 
-// ── Security: Hook Pipeline ────────────────────────────────────────
-const hookPipeline = new HookPipeline();
+// const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen4-35b-a3b') : createMockModel();
 
-hookPipeline.registerPre('audit-log', (toolName, input) => {
-  if (toolName === 'write_file' || toolName === 'edit_file') {
-    const path = (input as any)?.path || 'unknown';
-    console.log(`  [audit] 文件写入操作: ${toolName} → ${path}`);
-  }
-  return { action: 'allow' };
-});
+// // ── Registry ────────────────────────────────────────
+// const registry = new ToolRegistry();
+// registry.register(...allTools);
+// registry.register(createToolSearchTool(registry));
 
-hookPipeline.registerPost('bash-timestamp', (toolName, _input, output) => {
-  if (toolName === 'bash') {
-    const timestamp = new Date().toISOString();
-    return {
-      action: 'modify',
-      modifiedOutput: `[${timestamp}]\n${output}`,
-    };
-  }
-  return { action: 'allow' };
-});
+// // ── Memory ────────────────────────────────────────
+// const memoryStore = new MemoryStore('.');
+// memoryStore.init();
+// registry.register(createMemoryTool(memoryStore));
 
-registry.setHookPipeline(hookPipeline);
+// // ── RAG（SQLite + sqlite-vec 向量 + FTS5 关键词）────────────────
+// const embeddingModel = process.env.DASHSCOPE_API_KEY ? 'text-embedding-v3' : 'mock-v1';
+// const vectorStore = new SqliteVectorStore('knowledge.db', embeddingModel);
+// const embedFn = process.env.DASHSCOPE_API_KEY
+//   ? createDashScopeEmbedder(process.env.DASHSCOPE_API_KEY)
+//   : createMockEmbedder();
+// registry.register(...createRagTools(vectorStore, embedFn));
 
-// ── Cron Service ────────────────────────────────────────
-const cronService = new CronService('.');
-registry.register(createCronTool(cronService));
+// async function connectMCP() {
+//   const mockClient = new MockMCPClient();
+//   const tools = await registry.registerMCPServer('github', mockClient);
+//   console.log(`  已注册 ${tools.length} 个 Mock MCP 工具`);
+// }
 
-// ── Sub-Agent ────────────────────────────────────────
-const agentRegistry = new SubAgentRegistry({ maxSpawnDepth: 1, maxConcurrent: 3 });
+// // ── Skills ────────────────────────────────────────
+// const skillLoader = new SkillLoader('.');
+// const loadedSkills = skillLoader.load();
+// const activeSkills = new Set<string>();
 
-function getSpawnCtx(): SpawnContext {
-  return {
-    model,
-    registry,
-    agentRegistry,
-    buildSystem: () => builder.build(makePromptCtx()),
-    currentDepth: 0,
-  };
-}
+// // ── Plugins ────────────────────────────────────────
+// const pluginManager = new PluginManager(registry);
+// const availablePlugins = new Map<string, PluginDefinition>([
+//   ['supabase', supabasePlugin],
+// ]);
 
-registry.register(createSpawnTool(agentRegistry, getSpawnCtx));
+// // ── Security: Hook Pipeline ────────────────────────────────────────
+// const hookPipeline = new HookPipeline();
 
-// ── Prompt Builder ────────────────────────────────────────
-const builder = new PromptBuilder()
-  .pipe('coreRules', coreRules())
-  .pipe('toolGuide', toolGuide())
-  .pipe('deferredTools', deferredTools())
-  .pipe('memoryContext', memoryContext(memoryStore))
-  .pipe('ragContext', ragContext(vectorStore))
-  .pipe('skillContext', () => skillLoader.buildPromptSection(activeSkills))
-  .pipe('sessionContext', sessionContext());
+// hookPipeline.registerPre('audit-log', (toolName, input) => {
+//   if (toolName === 'write_file' || toolName === 'edit_file') {
+//     const path = (input as any)?.path || 'unknown';
+//     console.log(`  [audit] 文件写入操作: ${toolName} → ${path}`);
+//   }
+//   return { action: 'allow' };
+// });
 
-// ── Channel Gateway ────────────────────────────────────────
-const gateway = new ChannelGateway({
-  model,
-  registry,
-  buildSystem: () => builder.build(makePromptCtx()),
-});
+// hookPipeline.registerPost('bash-timestamp', (toolName, _input, output) => {
+//   if (toolName === 'bash') {
+//     const timestamp = new Date().toISOString();
+//     return {
+//       action: 'modify',
+//       modifiedOutput: `[${timestamp}]\n${output}`,
+//     };
+//   }
+//   return { action: 'allow' };
+// });
 
-const FEISHU_PORT = Number(process.env.FEISHU_PORT || '3000');
-const feishuChannel = new FeishuChannel({
-  appId: process.env.FEISHU_APP_ID || '',
-  appSecret: process.env.FEISHU_APP_SECRET || '',
-  port: FEISHU_PORT,
-});
-gateway.register(feishuChannel);
+// registry.setHookPipeline(hookPipeline);
 
-// ── Commands ────────────────────────────────────────
-const dispatch = createDispatcher([
-  ...debugCommands,
-  ...contextCommands,
-  ...memoryCommands,
-  ...ragCommands,
-  ...dreamCommands,
-  ...createSkillCommands(skillLoader, activeSkills),
-  ...createPluginCommands(pluginManager, availablePlugins),
-  ...createChannelCommands(gateway),
-  ...createSecurityCommands(registry, hookPipeline),
-  ...createCronCommands(cronService),
-  ...createAgentCommands(agentRegistry),
-]);
+// // ── Cron Service ────────────────────────────────────────
+// const cronService = new CronService('.');
+// registry.register(createCronTool(cronService));
 
-function makePromptCtx(): PromptContext {
-  return {
-    toolCount: registry.getActiveTools().length,
-    deferredToolSummary: registry.getDeferredToolSummary(),
-    sessionMessageCount: 0,
-    sessionId: 'default',
-  };
-}
+// // ── Sub-Agent ────────────────────────────────────────
+// const agentRegistry = new SubAgentRegistry({ maxSpawnDepth: 1, maxConcurrent: 3 });
 
-async function main() {
-  await connectMCP();
+// function getSpawnCtx(): SpawnContext {
+//   return {
+//     model,
+//     registry,
+//     agentRegistry,
+//     buildSystem: () => builder.build(makePromptCtx()),
+//     currentDepth: 0,
+//   };
+// }
 
-  // 加载插件
-  console.log('  加载插件...');
-  for (const [name, def] of availablePlugins) {
-    try {
-      const tools = await pluginManager.load(def);
-      console.log(`  ✓ ${name} — ${tools.length} 个工具`);
-    } catch {
-      console.log(`  ✗ ${name} — 加载失败`);
-    }
-  }
+// registry.register(createSpawnTool(agentRegistry, getSpawnCtx));
 
-  // 启动 Channel
-  console.log('  启动 Channel...');
-  await gateway.startAll();
+// // ── Prompt Builder ────────────────────────────────────────
+// const builder = new PromptBuilder()
+//   .pipe('coreRules', coreRules())
+//   .pipe('toolGuide', toolGuide())
+//   .pipe('deferredTools', deferredTools())
+//   .pipe('memoryContext', memoryContext(memoryStore))
+//   .pipe('ragContext', ragContext(vectorStore))
+//   .pipe('skillContext', () => skillLoader.buildPromptSection(activeSkills))
+//   .pipe('sessionContext', sessionContext());
 
-  // 启动 Cron
-  cronService.load();
-  cronService.setExecutor({
-    runAgentPrompt: async (prompt, timeout) => {
-      const cronMessages: ModelMessage[] = [{ role: 'user', content: prompt }];
-      const system = builder.build(makePromptCtx());
-      await agentLoop(model, registry, cronMessages, system);
-      const lastMsg = cronMessages[cronMessages.length - 1];
-      if (!lastMsg) return '(无输出)';
-      if (typeof lastMsg.content === 'string') return lastMsg.content;
-      if (Array.isArray(lastMsg.content)) {
-        return lastMsg.content
-          .filter((p: any) => p.type === 'text')
-          .map((p: any) => p.text)
-          .join('') || '(无输出)';
-      }
-      return String(lastMsg.content);
-    },
-    notify: (message) => {
-      console.log(`\n${message}`);
-    },
-  });
-  cronService.start();
-  const cronJobs = cronService.list();
-  console.log(`  Cron: ${cronJobs.length} 个任务已加载`);
+// // ── Channel Gateway ────────────────────────────────────────
+// const gateway = new ChannelGateway({
+//   model,
+//   registry,
+//   buildSystem: () => builder.build(makePromptCtx()),
+// });
 
-  const store = new SessionStore('default');
-  let messages: ModelMessage[] = [];
-  const timestamps = new Map<number, number>();
-  const tracker = new UsageTracker('.usage/today.jsonl');
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+// const FEISHU_PORT = Number(process.env.FEISHU_PORT || '3000');
+// const feishuChannel = new FeishuChannel({
+//   appId: process.env.FEISHU_APP_ID || '',
+//   appSecret: process.env.FEISHU_APP_SECRET || '',
+//   port: FEISHU_PORT,
+// });
+// gateway.register(feishuChannel);
 
-  function ask() {
-    rl.question('\nYou: ', async (input) => {
-      const trimmed = input.trim();
-      if (!trimmed || trimmed === 'exit') {
-        console.log('Bye!');
-        cronService.stop();
-        await gateway.stopAll();
-        await pluginManager.unloadAll();
-        rl.close();
-        return;
-      }
+// // ── Commands ────────────────────────────────────────
+// const dispatch = createDispatcher([
+//   ...debugCommands,
+//   ...contextCommands,
+//   ...memoryCommands,
+//   ...ragCommands,
+//   ...dreamCommands,
+//   ...createSkillCommands(skillLoader, activeSkills),
+//   ...createPluginCommands(pluginManager, availablePlugins),
+//   ...createChannelCommands(gateway),
+//   ...createSecurityCommands(registry, hookPipeline),
+//   ...createCronCommands(cronService),
+//   ...createAgentCommands(agentRegistry),
+// ]);
 
-      const ctx: CommandContext = {
-        messages, timestamps, registry, builder, tracker,
-        sessionStore: store, model, makePromptCtx, ask,
-        memoryStore, vectorStore,
-      };
-      const handled = dispatch(trimmed, ctx);
-      if (handled === 'async') return;
-      if (handled) { ask(); return; }
+// function makePromptCtx(): PromptContext {
+//   return {
+//     toolCount: registry.getActiveTools().length,
+//     deferredToolSummary: registry.getDeferredToolSummary(),
+//     sessionMessageCount: 0,
+//     sessionId: 'default',
+//   };
+// }
 
-      const userMsg: ModelMessage = { role: 'user', content: trimmed };
-      messages.push(userMsg);
-      timestamps.set(messages.length - 1, Date.now());
-      store.append(userMsg);
+// async function main() {
+//   await connectMCP();
 
-      const currentSystem = builder.build(makePromptCtx());
-      const beforeLen = messages.length;
-      await agentLoop(model, registry, messages, currentSystem, tracker);
+//   // 加载插件
+//   console.log('  加载插件...');
+//   for (const [name, def] of availablePlugins) {
+//     try {
+//       const tools = await pluginManager.load(def);
+//       console.log(`  ✓ ${name} — ${tools.length} 个工具`);
+//     } catch {
+//       console.log(`  ✗ ${name} — 加载失败`);
+//     }
+//   }
 
-      const newMessages = messages.slice(beforeLen);
-      const now = Date.now();
-      for (let i = beforeLen; i < messages.length; i++) timestamps.set(i, now);
-      store.appendAll(newMessages);
+//   // 启动 Channel
+//   console.log('  启动 Channel...');
+//   await gateway.startAll();
 
-      console.log(`  [Token] ~${estimateMessageTokens(messages)} tokens`);
-      ask();
-    });
-  }
+//   // 启动 Cron
+//   cronService.load();
+//   cronService.setExecutor({
+//     runAgentPrompt: async (prompt, timeout) => {
+//       const cronMessages: ModelMessage[] = [{ role: 'user', content: prompt }];
+//       const system = builder.build(makePromptCtx());
+//       await agentLoop(model, registry, cronMessages, system);
+//       const lastMsg = cronMessages[cronMessages.length - 1];
+//       if (!lastMsg) return '(无输出)';
+//       if (typeof lastMsg.content === 'string') return lastMsg.content;
+//       if (Array.isArray(lastMsg.content)) {
+//         return lastMsg.content
+//           .filter((p: any) => p.type === 'text')
+//           .map((p: any) => p.text)
+//           .join('') || '(无输出)';
+//       }
+//       return String(lastMsg.content);
+//     },
+//     notify: (message) => {
+//       console.log(`\n${message}`);
+//     },
+//   });
+//   cronService.start();
+//   const cronJobs = cronService.list();
+//   console.log(`  Cron: ${cronJobs.length} 个任务已加载`);
 
-  const role = registry.getRole();
-  const toolCount = registry.getActiveTools().length;
-  const hooks = hookPipeline.list();
+//   const store = new SessionStore('default');
+//   let messages: ModelMessage[] = [];
+//   const timestamps = new Map<number, number>();
+//   const tracker = new UsageTracker('.usage/today.jsonl');
+//   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
-  console.log('Super Agent v0.19 — Sub-Agent (type "exit" to quit)');
-  console.log('快捷命令：');
-  console.log('  /agents           — 查看子 Agent 记录');
-  console.log('  /cron             — 查看定时任务');
-  console.log('  /cron logs        — 查看执行记录');
-  console.log('  /role [角色]      — 查看/切换角色');
-  console.log('  /hooks            — 查看 Hook 管线');
-  console.log('');
-  console.log(`  当前角色: ${role}，可用工具: ${toolCount} 个`);
-  console.log(`  Sub-Agent: 最大深度 ${agentRegistry.getConfig().maxSpawnDepth}，最大并发 ${agentRegistry.getConfig().maxConcurrent}`);
-  console.log('');
-  console.log('  试试：');
-  console.log('    帮我对比 Hono、Fastify 和 Express 的性能和生态');
-  console.log('    /agents       — 查看子 Agent 执行记录');
-  console.log('');
+//   function ask() {
+//     rl.question('\nYou: ', async (input) => {
+//       const trimmed = input.trim();
+//       if (!trimmed || trimmed === 'exit') {
+//         console.log('Bye!');
+//         cronService.stop();
+//         await gateway.stopAll();
+//         await pluginManager.unloadAll();
+//         rl.close();
+//         return;
+//       }
 
-  if (fs.existsSync('docs')) {
-    const files = fs.readdirSync('docs').filter(f => f.endsWith('.md'));
-    if (files.length > 0) {
-      console.log(`  发现 ${files.length} 个文档，自动导入知识库...`);
-      for (const f of files) {
-        const path = `docs/${f}`;
-        const text = fs.readFileSync(path, 'utf-8');
-        const chunks = chunkDocument(path, text);
-        const embeddings = await embed(embedFn, chunks.map(c => c.text));
-        vectorStore.addBatch(chunks.map((c, i) => ({ chunk: c, embedding: embeddings[i] })));
-      }
-      console.log(`  知识库就绪，共 ${vectorStore.size()} 个片段\n`);
-    }
-  }
-  ask();
-}
+//       const ctx: CommandContext = {
+//         messages, timestamps, registry, builder, tracker,
+//         sessionStore: store, model, makePromptCtx, ask,
+//         memoryStore, vectorStore,
+//       };
+//       const handled = dispatch(trimmed, ctx);
+//       if (handled === 'async') return;
+//       if (handled) { ask(); return; }
 
-main().catch(console.error);
+//       const userMsg: ModelMessage = { role: 'user', content: trimmed };
+//       messages.push(userMsg);
+//       timestamps.set(messages.length - 1, Date.now());
+//       store.append(userMsg);
+
+//       const currentSystem = builder.build(makePromptCtx());
+//       const beforeLen = messages.length;
+//       await agentLoop(model, registry, messages, currentSystem, tracker);
+
+//       const newMessages = messages.slice(beforeLen);
+//       const now = Date.now();
+//       for (let i = beforeLen; i < messages.length; i++) timestamps.set(i, now);
+//       store.appendAll(newMessages);
+
+//       console.log(`  [Token] ~${estimateMessageTokens(messages)} tokens`);
+//       ask();
+//     });
+//   }
+
+//   const role = registry.getRole();
+//   const toolCount = registry.getActiveTools().length;
+//   const hooks = hookPipeline.list();
+
+//   console.log('Super Agent v0.19 — Sub-Agent (type "exit" to quit)');
+//   console.log('快捷命令：');
+//   console.log('  /agents           — 查看子 Agent 记录');
+//   console.log('  /cron             — 查看定时任务');
+//   console.log('  /cron logs        — 查看执行记录');
+//   console.log('  /role [角色]      — 查看/切换角色');
+//   console.log('  /hooks            — 查看 Hook 管线');
+//   console.log('');
+//   console.log(`  当前角色: ${role}，可用工具: ${toolCount} 个`);
+//   console.log(`  Sub-Agent: 最大深度 ${agentRegistry.getConfig().maxSpawnDepth}，最大并发 ${agentRegistry.getConfig().maxConcurrent}`);
+//   console.log('');
+//   console.log('  试试：');
+//   console.log('    帮我对比 Hono、Fastify 和 Express 的性能和生态');
+//   console.log('    /agents       — 查看子 Agent 执行记录');
+//   console.log('');
+
+//   if (fs.existsSync('docs')) {
+//     const files = fs.readdirSync('docs').filter(f => f.endsWith('.md'));
+//     if (files.length > 0) {
+//       console.log(`  发现 ${files.length} 个文档，自动导入知识库...`);
+//       for (const f of files) {
+//         const path = `docs/${f}`;
+//         const text = fs.readFileSync(path, 'utf-8');
+//         const chunks = chunkDocument(path, text);
+//         const embeddings = await embed(embedFn, chunks.map(c => c.text));
+//         vectorStore.addBatch(chunks.map((c, i) => ({ chunk: c, embedding: embeddings[i] })));
+//       }
+//       console.log(`  知识库就绪，共 ${vectorStore.size()} 个片段\n`);
+//     }
+//   }
+//   ask();
+// }
+
+// main().catch(console.error);
