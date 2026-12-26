@@ -51,6 +51,7 @@ import type { SpawnContext } from './agents/spawn.js';
 import { SqliteVectorStore } from './rag/sqlite-store.js';
 import { loadConfig } from './config/loader.js';
 import { SuperAgentConfig } from './config/schema.js';
+import { LocalTraceRecorder } from './trace/recorder.js';
 
 
 const config = loadConfig();
@@ -267,7 +268,20 @@ function makePromptCtx(): PromptContext {
 
       const currentSystem = builder.build(makePromptCtx());
       const beforeLen = messages.length;
-      await agentLoop(model, registry, messages, currentSystem, tracker);
+      const trace = await LocalTraceRecorder.start({
+        sessionId: config.session.id,
+        model: model?.modelId || config.model.name,
+      });
+      try {
+        await agentLoop(model, registry, messages, currentSystem, tracker, undefined, undefined, undefined, trace);
+        await trace.finish('completed');
+        console.log(`  [Trace] ${trace.filePath}`);
+      } catch (error) {
+        await trace.finish('failed', error);
+        console.error(`  [Agent] ${error instanceof Error ? error.message : String(error)}`);
+        ask();
+        return;
+      }
 
       const newMessages = messages.slice(beforeLen);
       const now = Date.now();
